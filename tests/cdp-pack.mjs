@@ -55,7 +55,7 @@ async function installedSkill() {
   return skills.find((skill) => skill.path?.includes('/.agents/skills/'))?.name
 }
 
-async function waitDownload(timeoutMs = 20_000, suffix = '.wflite.zip') {
+async function waitDownload(timeoutMs = 20_000, suffix = '.wf.zip') {
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     const names = await readdir(DOWNLOADS).catch(() => [])
@@ -135,7 +135,7 @@ async function run(session) {
     session.evaluate(`(() => {
       const el = ${target}
       const data = new DataTransfer()
-      data.items.add(new File(['x'], 'a.wflite.zip'))
+      data.items.add(new File(['x'], 'a.wf.zip'))
       el.dispatchEvent(new DragEvent(${JSON.stringify(type)}, { bubbles: true, cancelable: true, dataTransfer: data }))
     })()`)
   const inside = `document.querySelector('[data-wl-file-drop]')`
@@ -218,11 +218,11 @@ async function run(session) {
   await waitFor(session, exists('wl-pack-notice'), { timeoutMs: 30_000 })
   const zip = await waitDownload()
   check((await stat(zip)).size > 0, '下载的包不该是空的')
-  check((await session.evaluate(textOf('wl-pack-notice'))).includes('.wflite.zip'), '应说导出了')
-  pass('导出：浏览器下载到 .wflite.zip')
+  check((await session.evaluate(textOf('wl-pack-notice'))).includes('.wf.zip'), '应说导出了')
+  pass('导出：浏览器下载到 .wf.zip')
 
   // 结果条右边的 ✕：点了不是一下消失，条在原地淡出（影子没有 testid，带 aria-hidden），放完才没。
-  const ghosts = `[...document.querySelectorAll('[aria-hidden="true"][inert]')].filter((el) => el.textContent.includes('.wflite.zip')).length`
+  const ghosts = `[...document.querySelectorAll('[aria-hidden="true"][inert]')].filter((el) => el.textContent.includes('.wf.zip')).length`
   await session.evaluate(clickTestId('wl-pack-notice-close'))
   await sleep(50)
   check((await session.evaluate(gone('wl-pack-notice'))) === true, '点 ✕ 后真的那条应该已经收掉')

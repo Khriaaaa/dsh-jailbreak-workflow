@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — Markdown 排版（计划预览、文档查看、说明栏共用），交给 markdown-it 渲染。
+ * dsh-jailbreak-workflow — Markdown 排版（计划预览、文档查看、说明栏共用），交给 markdown-it 渲染。
  *
  * 规则是 CommonMark + GFM 表格 / 删除线，另外几处按我们的内容调过：
  * - **不收原始 HTML**（`html: false`）：提示词、文件都是任意文本，里面的标签一律当文字，

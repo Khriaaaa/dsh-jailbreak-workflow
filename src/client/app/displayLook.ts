@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 画布上的看板默认长什么样：展示卡，还是镂空贴在画布上。记在浏览器里。
+ * dsh-jailbreak-workflow — 画布上的看板默认长什么样：展示卡，还是镂空贴在画布上。记在浏览器里。
  *
  * 和配色主题一样只是看起来的样子（见 `app/theme.ts`）：「设置 → 外观」里换，卡片自己的「外观」没选时跟着它。
  * 缺省镂空：看板透明、直接贴在画布上，后面垫一层四边渐隐的画布底色，画布的点在内容下面淡出去。
@@ -11,7 +11,7 @@ import { useSyncExternalStore } from 'react'
 import { VIEW_LOOKS, type ViewLook } from '../../shared/types.ts'
 import type { LocaleKey } from '../i18n.ts'
 
-const KEY = 'workflow-lite.displayLook'
+const KEY = 'jailbreak-workflow.displayLook'
 export const DEFAULT_DISPLAY_LOOK: ViewLook = 'clear'
 
 /** 每种样子在界面上叫什么（设置页、卡片的「外观」共用）。 */

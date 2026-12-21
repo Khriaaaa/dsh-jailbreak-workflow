@@ -17,9 +17,9 @@ import {
   reportProblems,
 } from '../../src/host/store/repository.ts'
 import {
-  createWorkflowLiteHandler,
+  createWorkflowToolHandler,
   type ToolExecView,
-  type WorkflowLiteArgs,
+  type WorkflowToolArgs,
 } from '../../src/host/tool/tool.ts'
 import type { InstanceView, StateEdit } from '../../src/shared/runState.ts'
 import type { WorkflowDocument } from '../../src/shared/types.ts'
@@ -31,7 +31,7 @@ let repository: Repository
 let runs: RunService
 let notified: { session: string; text: string; summary: string }[]
 let deliver: boolean
-let run: (args: WorkflowLiteArgs, exec?: ToolExecView) => Promise<JsonValue>
+let run: (args: WorkflowToolArgs, exec?: ToolExecView) => Promise<JsonValue>
 
 function exec(session: string): ToolExecView {
   return { agent: { session: { header: { id: session, cwd: workspace } } } }
@@ -44,7 +44,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 beforeEach(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), 'workflow-lite-runs-'))
+  dataDir = await mkdtemp(join(tmpdir(), 'jailbreak-workflow-runs-'))
   workspace = join(dataDir, 'ws')
   await mkdir(workspace)
   repository = createRepository({
@@ -65,7 +65,7 @@ beforeEach(async () => {
       return true
     },
   })
-  run = createWorkflowLiteHandler({
+  run = createWorkflowToolHandler({
     repository,
     dataDir: () => dataDir,
     maxResultBytes: () => 262_144,
@@ -120,7 +120,7 @@ describe('编译建实例', () => {
     expect(record(result.progress).tracked).toBe(false)
     const list = await runs.list('s1', false)
     expect(list.map((item) => [item.id, item.statePath])).toEqual([[id, undefined]])
-    const task = join(workspace, '.workflow-lite', 'runs', id, 'tasks', 'scan.md')
+    const task = join(workspace, '.jailbreak-workflow', 'runs', id, 'tasks', 'scan.md')
     expect(record(result.payloadPaths).scan).toBe(task)
     expect(await readFile(task, 'utf8')).toMatch(/\n\n做 scan\n$/u)
   })
@@ -129,17 +129,17 @@ describe('编译建实例', () => {
     const result = await compileWithRuns()
     const id = String(result.instance)
     const statePath = String(result.statePath)
-    expect(statePath).toBe(join(workspace, '.workflow-lite', 'runs', id, 'state.yaml'))
+    expect(statePath).toBe(join(workspace, '.jailbreak-workflow', 'runs', id, 'state.yaml'))
     expect(String(result.plan)).toContain('## 运行状态')
     expect(String(result.plan)).toContain(`"instance":"${id}"`)
     expect(String(result.plan)).not.toContain(statePath)
     expect(String(result.plan)).toContain('- **目标**：审一遍')
     const text = await readFile(statePath, 'utf8')
-    expect(text.startsWith('# workflow-lite 运行状态')).toBe(true)
+    expect(text.startsWith('# jailbreak-workflow 运行状态')).toBe(true)
     const state = parse(text)
     expect(state.status).toBe('pending')
     expect(Object.keys(state.nodes)).toEqual(['scan', 'review', 'fix', 'report'])
-    expect(await readFile(join(workspace, '.workflow-lite', '.gitignore'), 'utf8')).toBe('*\n')
+    expect(await readFile(join(workspace, '.jailbreak-workflow', '.gitignore'), 'utf8')).toBe('*\n')
     const list = await runs.list('s1', false)
     expect(list.map((item) => [item.id, item.current, item.status])).toEqual([
       [id, true, 'pending'],
@@ -463,7 +463,7 @@ describe('保存用户改的图', () => {
     expect(graphEntry).toMatchObject({ event: 'edit', by: 'user' })
     expect(graphEntry.detail).toContain('步骤 review：改了提示词')
     expect(graphEntry.detail).toContain('新加步骤 lint')
-    const tasks = join(workspace, '.workflow-lite', 'runs', id, 'tasks')
+    const tasks = join(workspace, '.jailbreak-workflow', 'runs', id, 'tasks')
     expect(await readFile(join(tasks, 'review.md'), 'utf8')).toMatch(/\n\n换个审法\n\n---\n/u)
     expect(await readFile(join(tasks, 'lint.md'), 'utf8')).toMatch(
       /^# lint\n\n工作流 `cr` 里的一个步骤。[^\n]+\n\n跑 lint\n$/u,
@@ -603,14 +603,14 @@ describe('看产出文件', () => {
     expect(missing.ok && missing.result.kind).toBe('missing')
 
     // 没配产出根目录：落在这个实例自己的 out 下。
-    const out = join(workspace, '.workflow-lite', 'runs', id, 'out')
+    const out = join(workspace, '.jailbreak-workflow', 'runs', id, 'out')
     await mkdir(out, { recursive: true })
     await writeFile(join(out, 'notes.md'), '# 标题\n\n正文')
     const md = await runs.file(id, { node: fileNode.id, item: 0 })
     if (!md.ok) throw new Error(md.error.message)
     expect(md.result.kind).toBe('markdown')
     expect(md.result.text).toContain('# 标题')
-    expect(md.result.display).toBe(`.workflow-lite/runs/${id}/out/notes.md`)
+    expect(md.result.display).toBe(`.jailbreak-workflow/runs/${id}/out/notes.md`)
 
     await writeFile(join(workspace, 'board.html'), '<!doctype html><h1>看板</h1>')
     const html = await runs.file(id, { path: 'board.html' })
@@ -760,7 +760,7 @@ describe('看产出文件', () => {
     expect((await runs.latest('cr', target)).latest).toEqual([null])
 
     // 产出在各自实例的产出根目录下：只有第二个生成了。
-    const out = (id: string): string => join(workspace, '.workflow-lite', 'runs', id, 'out')
+    const out = (id: string): string => join(workspace, '.jailbreak-workflow', 'runs', id, 'out')
     await mkdir(out(second), { recursive: true })
     await writeFile(join(out(second), 'board.html'), '<h1>二</h1>')
     await utimes(join(out(second), 'board.html'), new Date(1000_000), new Date(1000_000))
@@ -891,11 +891,11 @@ async function withNotes(): Promise<void> {
 }
 
 describe('产出根目录', () => {
-  it('没配：快照定死成 .workflow-lite/runs/<实例>/out，计划、resume、文件存在与否都按它', async () => {
+  it('没配：快照定死成 .jailbreak-workflow/runs/<实例>/out，计划、resume、文件存在与否都按它', async () => {
     await withNotes()
     const result = await compileWithRuns()
     const id = String(result.instance)
-    const root = `.workflow-lite/runs/${id}/out`
+    const root = `.jailbreak-workflow/runs/${id}/out`
     expect(String(result.plan)).toContain(`\`${root}/notes.md\``)
     expect(String(result.plan)).not.toContain('{instance}')
     const loaded = await view(id)
@@ -929,10 +929,10 @@ describe('产出根目录', () => {
     await withNotes()
     const compiled = record(await run({ action: 'compile', workflow: 'cr' }, exec('s1')))
     expect(String(compiled.plan)).toContain(
-      `\`.workflow-lite/runs/${String(compiled.instance)}/out/notes.md\``,
+      `\`.jailbreak-workflow/runs/${String(compiled.instance)}/out/notes.md\``,
     )
     const full = record(await run({ action: 'compile', workflow: 'cr', full: true }, exec('s1')))
-    expect(String(full.plan)).toContain('.workflow-lite/runs/{instance}/out/notes.md')
+    expect(String(full.plan)).toContain('.jailbreak-workflow/runs/{instance}/out/notes.md')
   })
 
   it('早先建的实例（快照里没有根目录）照旧按工作区根', async () => {
@@ -990,7 +990,9 @@ describe('模型用 state 记进度', () => {
       ['start', 'scan'],
     ])
     expect(
-      (await readFile(String(compiled.statePath), 'utf8')).startsWith('# workflow-lite 运行状态'),
+      (await readFile(String(compiled.statePath), 'utf8')).startsWith(
+        '# jailbreak-workflow 运行状态',
+      ),
     ).toBe(true)
   })
 
@@ -1082,7 +1084,7 @@ describe('模型用 state 记进度', () => {
     )
     expect(created.created).toBe(true)
     const statePath = await statePathOf(id)
-    expect(statePath).toBe(join(workspace, '.workflow-lite', 'runs', id, 'state.yaml'))
+    expect(statePath).toBe(join(workspace, '.jailbreak-workflow', 'runs', id, 'state.yaml'))
     const state = parse(await readFile(String(statePath), 'utf8'))
     expect(state.status).toBe('running')
     expect(Object.keys(state.nodes)).toEqual(['scan', 'review', 'fix', 'report'])

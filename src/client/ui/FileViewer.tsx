@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 产出文件的查看框。
+ * dsh-jailbreak-workflow — 产出文件的查看框。
  *
  * 能看的：小文本（原样）、Markdown（默认预览，相对路径的图片按文档所在目录读）、HTML（默认在沙箱里渲染），
  * 后两种可切源码；图片整张显示、点一下放大。
@@ -22,7 +22,7 @@ import { fileBaseName, fileKindOf, formatBytes } from '../model/fileKind.ts'
 import { dotIndex, historyLine, versionName } from '../model/outputHistory.ts'
 import { prettyJson, tableFormat } from '../model/textShape.ts'
 import { shortTime } from '../model/time.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import { tableSize } from './DataTable.tsx'
 import { type DocBody, DocViewer } from './DocViewer.tsx'
 import {
@@ -122,7 +122,7 @@ export function fileBody(props: {
 
 export function FileViewer(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   instance: string
   target: FileTarget
   /** 文件还没读回来时标题先用它。 */

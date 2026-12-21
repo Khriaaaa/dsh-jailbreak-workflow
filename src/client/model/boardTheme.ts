@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 画布主题 → 看板的 `--board-*` 变量（约定见 shared/board.ts）。
+ * dsh-jailbreak-workflow — 画布主题 → 看板的 `--board-*` 变量（约定见 shared/board.ts）。
  *
  * 框里的页面是独立的源，`light-dark()` 拼出来的 `--wl-*` 进不去，所以按此刻的亮暗挑出那一套主题，写成实值。
  * 字体从视图根读（宿主的字体、瑞士的 Helvetica 系），读不到用系统字体。

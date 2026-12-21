@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 导出成 skill 的第三步「Skill 信息」：SKILL.md 头部（名称、描述、使用时机）、
+ * dsh-jailbreak-workflow — 导出成 skill 的第三步「Skill 信息」：SKILL.md 头部（名称、描述、使用时机）、
  * 要提醒的事、整个包的预览（左边文件树、右边预览，同实例里看文件夹），底下「装到本机」「下载 zip」。
  *
  * 进来先让主机按选好的版本和打包项编一遍（`pack/skillPreview`）：有编译级问题就只列问题、导不出来；
@@ -23,7 +23,7 @@ import { skillPackSource } from '../app/useBrowse.ts'
 import type { LocaleKey, T } from '../i18n.ts'
 import { formatBytes } from '../model/fileKind.ts'
 import { descriptionDraft, existingSkill } from '../model/pack.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 import { useConfirm } from './Confirm.tsx'
 import { DocViewer } from './DocViewer.tsx'
 import { FolderBrowser } from './FolderBrowser.tsx'
@@ -63,7 +63,7 @@ function problemText(t: T, problem: SkillMetaProblem | null, field: string): str
 
 export function HubSkillInfo(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   /** 工作流名。 */
   name: string
   version: number

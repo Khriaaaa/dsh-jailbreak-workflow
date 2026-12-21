@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 产出路径：根目录的规范化，与「根目录 + 产出文件名」的拼接。
+ * dsh-jailbreak-workflow — 产出路径：根目录的规范化，与「根目录 + 产出文件名」的拼接。
  *
  * 这件事**只在这里做**：编译器、校验、画布预览都调这几个函数，不各写一份字符串拼接。
  * 规范化交给 `pathe`（Node `path` 的跨平台版本，浏览器里也能跑）：
@@ -40,7 +40,7 @@ export function normalizeRoot(raw: string | undefined): string | undefined {
 }
 
 /** 没配产出根目录时用它：和状态文件放在一起，每个实例一个 `out`。 */
-export const DEFAULT_OUTPUT_ROOT = `.workflow-lite/runs/${INSTANCE_VAR}/out`
+export const DEFAULT_OUTPUT_ROOT = `.jailbreak-workflow/runs/${INSTANCE_VAR}/out`
 
 /** 写 `.` = 明确要写在工作区根目录（和"没配"区分开：没配是 {@link DEFAULT_OUTPUT_ROOT}）。 */
 export const WORKSPACE_ROOT = '.'

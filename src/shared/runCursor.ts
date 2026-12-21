@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 运行到哪了：按图、判定和流水推出**最后执行**的步骤与**接下来**该做的步骤。
+ * dsh-jailbreak-workflow — 运行到哪了：按图、判定和流水推出**最后执行**的步骤与**接下来**该做的步骤。
  *
  * 只看各步骤的状态会漂：循环里每个步骤都做过一轮、都是 `done`，"第一个没完成的步骤"会跳到环外。
  * 这里改看流水（只追加，下标就是先后）：
@@ -115,17 +115,30 @@ export function runCursor(
   const outgoing = new Map<string, WorkflowEdge[]>()
   const forwardIn = new Map<string, string[]>()
   for (const edge of flows) {
-    outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge])
+    let out = outgoing.get(edge.source)
+    if (out === undefined) {
+      out = []
+      outgoing.set(edge.source, out)
+    }
+    out.push(edge)
     if (!analysis.backEdges.has(edge.id)) {
-      forwardIn.set(edge.target, [...(forwardIn.get(edge.target) ?? []), edge.source])
+      let incoming = forwardIn.get(edge.target)
+      if (incoming === undefined) {
+        incoming = []
+        forwardIn.set(edge.target, incoming)
+      }
+      incoming.push(edge.source)
     }
   }
   const busy = (id: string): boolean => statusOf(id) === 'running' || statusOf(id) === 'waiting'
   const roundAfter = (id: string): number => (nodeOf(id)?.round ?? 0) + 1
 
   const next: NextStep[] = []
+  const nextSeen = new Set<string>()
   const add = (step: NextStep): void => {
-    if (!next.some((item) => item.node === step.node)) next.push(step)
+    if (nextSeen.has(step.node)) return
+    nextSeen.add(step.node)
+    next.push(step)
   }
 
   // 做完了、还有下游没接上的。

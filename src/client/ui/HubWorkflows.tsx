@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「工作流」页：左边全部工作流，右边选中那张的版本（{@link VersionList}）。
+ * dsh-jailbreak-workflow — 工作流中心「工作流」页：左边全部工作流，右边选中那张的版本（{@link VersionList}）。
  *
  * 哪张都能直接看、存、切版本，改名、删除也在左边那一行上（{@link HubWorkflowList}），
  * 不用先在编辑页打开它；要编辑就点「打开」。
@@ -14,10 +14,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { normalizeName } from '../../shared/naming.ts'
 import type { WorkflowEntry } from '../../shared/types.ts'
+import type { UpdatesState } from '../app/useUpdates.ts'
 import type { T } from '../i18n.ts'
 import { matchesWords, searchWords } from '../model/search.ts'
 import { shortTime } from '../model/time.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 import { HubExport, type PackScope } from './HubExport.tsx'
 import { HubImport } from './HubImport.tsx'
 import { HubSearch } from './HubSearch.tsx'
@@ -33,12 +34,13 @@ import ui from './ui.module.css'
 import { useFileDrop } from './useFileDrop.ts'
 import { VersionList } from './VersionList.tsx'
 
-/** 右栏现在是什么：版本（缺省）、导出选中那张、导入。 */
-type Pane = 'versions' | 'export' | 'import'
+/** 右栏现在是什么：版本（缺省）、导出选中那张、导入、官方工作流库同步。 */
+type Pane = 'versions' | 'export' | 'import' | 'official'
 
 export function HubWorkflows(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
+  updates?: UpdatesState
   /** 编辑页正开着的那张。 */
   current: string | null
   /** 看 skill 时站在哪个会话、哪个工作区（导入导出盘点 skill 用）。 */
@@ -55,7 +57,7 @@ export function HubWorkflows(props: {
   /** 版本数变了：外面的工作流目录跟上。 */
   onChanged(): void
 }): React.JSX.Element {
-  const { t, rpc, current } = props
+  const { t, rpc, current, updates } = props
   const [workflows, setWorkflows] = useState<WorkflowEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(current)
@@ -65,6 +67,7 @@ export function HubWorkflows(props: {
   const [dropped, setDropped] = useState<File | null>(null)
   /** 导入导出做完的那句结果。 */
   const [notice, setNotice] = useState<string | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -120,6 +123,154 @@ export function HubWorkflows(props: {
     />
   )
 
+  const openOfficial = (): void => {
+    setNotice(null)
+    setSyncError(null)
+    setDropped(null)
+    setPane('official')
+    if (updates !== undefined && (updates.data === null || updates.data.packs.length === 0)) {
+      void updates.check(true)
+    }
+  }
+
+  const syncOfficialPack = async (name: string): Promise<void> => {
+    if (updates === undefined) return
+    setSyncError(null)
+    setNotice(null)
+    if (name === current) {
+      const ok = await props.flush()
+      if (!ok) return
+    }
+    try {
+      const res = await updates.installPack(name)
+      const msgKey = res.mode === 'merge' ? 'upd.doneUpdate' : 'upd.doneInstall'
+      setNotice(t(msgKey).replace('{name}', res.name).replace('{v}', String(res.version)))
+      setPicked(res.name)
+      if (res.name === current) props.onReload()
+      await load()
+      props.onChanged()
+    } catch (caught) {
+      setSyncError(errorMessage(caught))
+    }
+  }
+
+  const officialPane = updates !== undefined && (
+    <div className={cx(hub.wfDetail, hub.pinned, hub.paneIn)} data-testid="wl-hub-official">
+      <div className={hub.wfHead}>
+        <div className={hub.wfHeadText}>
+          <p className={hub.wfTitle}>{t('upd.officialTitle')}</p>
+          <p className={hub.wfSub}>{t('upd.officialSub')}</p>
+        </div>
+        <button
+          type="button"
+          className={cx(ui.btn, ui.small)}
+          disabled={updates.checking}
+          onClick={() => void updates.check(true)}
+        >
+          <Icon name="reload" size={14} />
+          {t(updates.checking ? 'upd.checking' : 'upd.checkNow')}
+        </button>
+      </div>
+      {notice !== null && (
+        <Callout
+          tone="ok"
+          testId="wl-official-notice"
+          closeLabel={t('common.close')}
+          onClose={() => setNotice(null)}
+        >
+          {notice}
+        </Callout>
+      )}
+      {syncError !== null && (
+        <Callout
+          tone="error"
+          testId="wl-official-error"
+          closeLabel={t('common.close')}
+          onClose={() => setSyncError(null)}
+        >
+          {syncError}
+        </Callout>
+      )}
+      <div className={hub.box} style={{ overflow: 'auto', flex: '1 1 auto' }}>
+        {updates.data === null || updates.data.packs.length === 0 ? (
+          <div className={hub.item}>
+            <span className={hub.itemIcon}>
+              <Icon name="globe" size={16} />
+            </span>
+            <div className={hub.itemText}>
+              <span className={hub.itemDesc}>
+                {updates.checking ? t('upd.checking') : t('upd.emptyCatalog')}
+              </span>
+            </div>
+          </div>
+        ) : (
+          updates.data.packs.map((pack) => {
+            const busy = updates.installing === pack.name
+            const disabled = updates.installing !== null
+            const statusText =
+              pack.status === 'up_to_date'
+                ? t('upd.installed').replace('{v}', String(pack.version))
+                : pack.status === 'update_available'
+                  ? t('upd.localVer')
+                      .replace('{local}', String(pack.localVersion ?? 0))
+                      .replace('{remote}', String(pack.version))
+                  : t('upd.notInstalled').replace('{v}', String(pack.version))
+            return (
+              <div key={pack.name} className={hub.item}>
+                <span className={hub.itemIcon}>
+                  <Icon name={pack.status === 'up_to_date' ? 'check' : 'download'} size={16} />
+                </span>
+                <div className={hub.itemText}>
+                  <span className={hub.itemTitle}>
+                    {pack.name}{' '}
+                    <span className={hub.tag} style={{ marginLeft: '6px' }}>
+                      {statusText}
+                    </span>
+                  </span>
+                  <span className={hub.itemDesc}>
+                    {pack.note ? `${pack.note} · ` : ''}
+                    {t('ver.steps').replace('{n}', String(pack.nodeCount))} · {pack.edgeCount} edges
+                  </span>
+                </div>
+                <div className={hub.itemEnd}>
+                  {pack.status === 'up_to_date' ? (
+                    <button
+                      type="button"
+                      className={cx(ui.btn, ui.small)}
+                      onClick={() => props.onOpen(pack.name)}
+                    >
+                      <Icon name="external" size={13} />
+                      {t('hub.wfOpen')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={cx(
+                        ui.btn,
+                        ui.small,
+                        pack.status === 'update_available' ? ui.primary : ui.soft,
+                      )}
+                      disabled={disabled}
+                      data-testid={`wl-official-sync-${pack.name}`}
+                      onClick={() => void syncOfficialPack(pack.name)}
+                    >
+                      <Icon name="download" size={13} />
+                      {busy
+                        ? t('upd.syncing')
+                        : pack.status === 'update_available'
+                          ? t('upd.update').replace('{v}', String(pack.version))
+                          : t('upd.install')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+
   if (workflows.length === 0) {
     if (pane === 'import') {
       return (
@@ -129,22 +280,44 @@ export function HubWorkflows(props: {
         </div>
       )
     }
+    if (pane === 'official' && officialPane) {
+      return (
+        <div className={cx(hub.wfPage, dragging && css.dropping)} data-wl-file-drop="">
+          <div className={hub.side} />
+          {officialPane}
+        </div>
+      )
+    }
     return (
       <div className={cx(hub.empty, dragging && css.dropping)} data-wl-file-drop="">
         <span className={hub.emptyIcon}>
           <Icon name="folder" size={20} />
         </span>
         <p className={hub.emptyTitle}>{error ?? t('hub.wfEmpty')}</p>
-        <button
-          type="button"
-          className={cx(ui.btn, ui.small, ui.soft)}
-          data-tip={t('pack.importTip')}
-          data-testid="wl-hub-wf-import"
-          onClick={() => openImport(null)}
-        >
-          <Icon name="upload" size={14} />
-          {t('pack.import')}
-        </button>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button
+            type="button"
+            className={cx(ui.btn, ui.small, ui.soft)}
+            data-tip={t('pack.importTip')}
+            data-testid="wl-hub-wf-import"
+            onClick={() => openImport(null)}
+          >
+            <Icon name="upload" size={14} />
+            {t('pack.import')}
+          </button>
+          {updates !== undefined && (
+            <button
+              type="button"
+              className={cx(ui.btn, ui.small, ui.primary)}
+              data-tip={t('upd.officialTip')}
+              data-testid="wl-hub-wf-official"
+              onClick={openOfficial}
+            >
+              <Icon name="globe" size={14} />
+              {t('upd.officialBtn')}
+            </button>
+          )}
+        </div>
       </div>
     )
   }
@@ -165,6 +338,23 @@ export function HubWorkflows(props: {
           testId="wl-hub-wf-search"
           onChange={setQuery}
         >
+          {updates !== undefined && (
+            <button
+              type="button"
+              className={cx(ui.btn, ui.icon, ui.small)}
+              aria-pressed={pane === 'official'}
+              aria-label={t('upd.officialBtn')}
+              data-tip={
+                updates.updatablePackCount > 0
+                  ? `${t('upd.officialTip')} · ${t('upd.packsAvailable').replace('{n}', String(updates.updatablePackCount))}`
+                  : t('upd.officialTip')
+              }
+              data-testid="wl-hub-wf-official"
+              onClick={openOfficial}
+            >
+              <Icon name="globe" size={15} />
+            </button>
+          )}
           <button
             type="button"
             className={cx(ui.btn, ui.icon, ui.small)}
@@ -210,6 +400,8 @@ export function HubWorkflows(props: {
       </div>
       {shown === 'import' ? (
         importPane
+      ) : shown === 'official' && officialPane ? (
+        officialPane
       ) : selected === undefined ? (
         <div className={hub.empty}>
           <span className={hub.emptyIcon}>

@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 文件的类型：粗分几类在 `shared/fileKind.ts`（编译计划也要用），这里是只管界面的细分类。
+ * dsh-jailbreak-workflow — 文件的类型：粗分几类在 `shared/fileKind.ts`（编译计划也要用），这里是只管界面的细分类。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/model/fileKind
  */

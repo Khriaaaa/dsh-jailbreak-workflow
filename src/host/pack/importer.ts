@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 导入：解开上传的包、校验（{@link openPack}），给出预览（{@link inspectPack}），
+ * dsh-jailbreak-workflow — 导入：解开上传的包、校验（{@link openPack}），给出预览（{@link inspectPack}），
  * 按用户的决定落盘（{@link applyPack}）。
  *
  * 解包这一步就挡掉坏包：条目路径不安全（zip-slip）、总大小 / 文件数超限、清单与文件对不上（哈希）、
@@ -40,6 +40,7 @@ import { renameMemoryRefs } from '../../shared/presets.ts'
 import type { ErrorCode, WorkflowDocument } from '../../shared/types.ts'
 import { listSkills } from '../hostFs.ts'
 import { renameDir } from '../store/atomic.ts'
+import { IO_CONCURRENCY, mapLimit } from '../store/concurrency.ts'
 import { freeMemoryId, readMemoryMeta, writeMemoryMeta } from '../store/memories.ts'
 import {
   assetsDir,
@@ -53,7 +54,7 @@ import type { ImportVersion, Outcome } from '../store/repository.ts'
 import { parseVersion } from '../store/versions.ts'
 import type { PackDeps } from './exporter.ts'
 import { discard, readIn } from './staging.ts'
-import { fingerprint, readTree, sha256, walkTree } from './tree.ts'
+import { fingerprint, readTree, sha256, unzipAsync, walkTree } from './tree.ts'
 
 type Fail = {
   ok: false
@@ -74,7 +75,8 @@ export interface OpenedPack {
 }
 
 /**
- * 解开一个包。顶层可以是一层同名目录（导出的样子），也可以直接是清单（用户解开又重新压过）。
+ * 解开一个包（同步版本，供单测和纯同步调用使用）。
+ * 顶层可以是一层同名目录（导出的样子），也可以直接是清单（用户解开又重新压过）。
  */
 export function openPack(zip: Uint8Array): Outcome<OpenedPack> {
   let raw: Record<string, Uint8Array>
@@ -97,6 +99,35 @@ export function openPack(zip: Uint8Array): Outcome<OpenedPack> {
       `读不了这个 zip：${error instanceof Error ? error.message : String(error)}`,
     )
   }
+  return validateRawPack(raw, tooBig)
+}
+
+/** 异步解开一个包（大条目走 worker 线程，避免导入大包阻塞事件循环）。 */
+export async function openPackAsync(zip: Uint8Array): Promise<Outcome<OpenedPack>> {
+  let raw: Record<string, Uint8Array>
+  let total = 0
+  let count = 0
+  let tooBig = false
+  try {
+    raw = await unzipAsync(zip, {
+      filter: (file) => {
+        if (file.name.endsWith('/')) return false
+        total += file.originalSize
+        count += 1
+        if (total > PACK_MAX_BYTES || count > PACK_MAX_FILES) tooBig = true
+        return !tooBig
+      },
+    })
+  } catch (error) {
+    return fail(
+      'invalid_args',
+      `读不了这个 zip：${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  return validateRawPack(raw, tooBig)
+}
+
+function validateRawPack(raw: Record<string, Uint8Array>, tooBig: boolean): Outcome<OpenedPack> {
   if (tooBig) {
     return fail(
       'invalid_args',
@@ -269,7 +300,7 @@ export async function inspectPack(
 ): Promise<Outcome<PackImportPreview>> {
   const zip = await readIn(deps.dataDir, request.token)
   if (!zip.ok) return zip
-  const opened = openPack(zip.result)
+  const opened = await openPackAsync(zip.result)
   if (!opened.ok) return opened
   return inspectOpenedPack(deps, request, opened.result)
 }
@@ -293,15 +324,19 @@ async function inspectOpenedPack(
 
   // 并入时资料目录里同一路径内容不一样的文件。
   const clashes: string[] = []
-  if (present) {
+  if (present && manifest.assets.length > 0) {
     const dir = assetsDir(deps.dataDir, name)
-    for (const file of manifest.assets) {
+    const results = await mapLimit(manifest.assets, IO_CONCURRENCY, async (file) => {
       try {
         const local = await readFile(join(dir, file.path))
-        if (sha256(new Uint8Array(local)) !== file.sha256) clashes.push(file.path)
+        return sha256(new Uint8Array(local)) !== file.sha256 ? file.path : null
       } catch {
         // 本机没有这个文件：不算撞。
+        return null
       }
+    })
+    for (const path of results) {
+      if (path !== null) clashes.push(path)
     }
   }
 
@@ -441,11 +476,14 @@ async function writeTree(
   dir: string,
   files: readonly { path: string; data: Uint8Array }[],
 ): Promise<void> {
-  for (const file of files) {
+  const dirs = new Set<string>()
+  const targets = files.map((file) => {
     const full = join(dir, ...file.path.split('/'))
-    await mkdir(dirname(full), { recursive: true })
-    await writeFile(full, file.data)
-  }
+    dirs.add(dirname(full))
+    return { full, data: file.data }
+  })
+  await mapLimit([...dirs], IO_CONCURRENCY, (folder) => mkdir(folder, { recursive: true }))
+  await mapLimit(targets, IO_CONCURRENCY, ({ full, data }) => writeFile(full, data))
 }
 
 /** 一个 skill 落到 `target`：先写进旁边的临时目录，再换上去（覆盖时旧的先挪开、换好再删）。 */
@@ -485,7 +523,7 @@ export async function applyPack(
 ): Promise<Outcome<PackApplyResponse>> {
   const zip = await readIn(deps.dataDir, request.token)
   if (!zip.ok) return zip
-  const opened = openPack(zip.result)
+  const opened = await openPackAsync(zip.result)
   if (!opened.ok) return opened
   const preview = await inspectOpenedPack(deps, request, opened.result)
   if (!preview.ok) return preview

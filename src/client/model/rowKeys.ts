@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 列表里「改过名的行」沿用旧键。
+ * dsh-jailbreak-workflow — 列表里「改过名的行」沿用旧键。
  *
  * 行用名字当 React 的键（和动画的键）：改了名就成了新的一项，会被当成新挂上的、把入场动画再放一遍
  * （改完名字闪一下）。这里记「新名字 → 旧键」，改名的那一行仍是同一个元素：原位换回文字、顺着新排位滑过去。
@@ -40,4 +40,28 @@ export function rowKey(keys: RowKeys, names: readonly string[], index: number): 
     if (other !== undefined && (keys.get(other) ?? other) === key) return `${key}::${name}`
   }
   return key
+}
+
+/**
+ * 整表线性计算每行键（O(n)）：与逐行调用 {@link rowKey} 结果逐项一致，
+ * 避免上百上千张工作流渲染时落入 O(n²) 重复扫描。
+ */
+export function resolveRowKeys(keys: RowKeys, names: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const result = new Array<string>(names.length)
+  for (let index = 0; index < names.length; index += 1) {
+    const name = names[index]
+    if (name === undefined) {
+      result[index] = ''
+      continue
+    }
+    const key = keys.get(name) ?? name
+    if (seen.has(key)) {
+      result[index] = `${key}::${name}`
+    } else {
+      seen.add(key)
+      result[index] = key
+    }
+  }
+  return result
 }

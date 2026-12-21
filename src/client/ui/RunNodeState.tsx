@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 实例视图里一个步骤的运行状态：状态、轮次、判定、摘要、失败原因（都能改，改动进草稿），
+ * dsh-jailbreak-workflow — 实例视图里一个步骤的运行状态：状态、轮次、判定、摘要、失败原因（都能改，改动进草稿），
  * 以及谁做的、什么时候开始结束。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/ui/RunNodeState

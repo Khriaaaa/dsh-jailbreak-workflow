@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 查看框里的「版本」：一份产出每一轮存下的样子，挑一版看，或挑两版对比。
+ * dsh-jailbreak-workflow — 查看框里的「版本」：一份产出每一轮存下的样子，挑一版看，或挑两版对比。
  *
  * - 标题行一个「版本」开关（{@link VersionsToggle}），点开正文右边一栏（{@link VersionsPanel}），新的在上；
  *   每行写哪一步第几轮、什么时候、比上一版大了多少、有判定的写判定。
@@ -19,7 +19,7 @@ import { fileKindOf, formatBytes } from '../model/fileKind.ts'
 import { type DiffLine, diffCounts, diffLines, foldDiff } from '../model/lineDiff.ts'
 import { dotIndex, type HistoryDot, type HistoryLine, versionName } from '../model/outputHistory.ts'
 import { shortTime } from '../model/time.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import { DocContent } from './DocViewer.tsx'
 import css from './files.module.css'
 import { Icon } from './Icon.tsx'
@@ -235,7 +235,7 @@ type ImageView = 'side' | 'slider'
 /** 正文换成两版对比。 */
 export function VersionCompare(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   instance: string
   target: { node: string; item: number }
   /** 给人看的路径（认格式）。 */
@@ -255,7 +255,7 @@ export function VersionCompare(props: {
 
 interface CompareProps {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   instance: string
   target: { node: string; item: number }
   pair: VersionPair

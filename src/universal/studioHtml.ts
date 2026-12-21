@@ -425,6 +425,40 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
     font-size: 12.5px; font-weight: 600; box-shadow: var(--accent-glow);
     display: none; z-index: 99;
   }
+  .btn.has-update {
+    border-color: var(--warn); background: var(--warn-soft); color: var(--warn);
+    box-shadow: 0 0 14px rgba(245, 158, 11, 0.25);
+  }
+  .upd-backdrop {
+    position: fixed; inset: 0; background: rgba(2, 6, 16, 0.62); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; z-index: 120; padding: 20px;
+  }
+  .upd-backdrop.open { display: flex; }
+  .upd-modal {
+    width: min(680px, 96vw); max-height: 82vh; overflow: hidden; display: flex; flex-direction: column;
+    background: var(--panel-solid); border: 1px solid var(--border-strong); border-radius: 16px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+  .upd-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+  }
+  .upd-head h3 { margin: 0; font-size: 14.5px; font-weight: 700; }
+  .upd-body { padding: 14px 18px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .upd-card {
+    padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .upd-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .upd-title { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .upd-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.45; }
+  .upd-pill {
+    font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+    background: var(--code-bg); color: var(--text-2); border: 1px solid var(--border);
+  }
+  .upd-pill.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+  .upd-pill.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .upd-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 </style>
 </head>
 <body>
@@ -447,6 +481,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
       <button class="btn" id="btn-layout" title="按拓扑层级一键整理布局 (快捷键 L)">✦ 整理布局</button>
     </div>
     <div class="tb-right">
+      <button class="btn" id="btn-updates" title="检查插件版本与工作流库更新">v1.4.0</button>
       <button class="btn icon-only" id="btn-theme" title="切换深色 / 浅色主题 (快捷键 T)">🌗</button>
       <button class="btn primary" id="btn-plan">⚡ 编译计划</button>
       <button class="btn icon-only" id="btn-refresh" title="刷新数据">↻</button>
@@ -498,6 +533,18 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
   </aside>
 </div>
 <div class="toast" id="toast"></div>
+<div class="upd-backdrop" id="upd-backdrop">
+  <div class="upd-modal" role="dialog" aria-label="版本与工作流库">
+    <div class="upd-head">
+      <h3>⚡ 版本与工作流库</h3>
+      <div class="upd-actions">
+        <button class="btn" id="btn-upd-force">↻ 立即检查</button>
+        <button class="btn icon-only" id="btn-upd-close" title="关闭">✕</button>
+      </div>
+    </div>
+    <div class="upd-body" id="upd-body"><div class="empty-state">正在检查更新…</div></div>
+  </div>
+</div>
 
 <script>
 (() => {
@@ -534,6 +581,8 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
     search: '',
     tx: 40, ty: 40, scale: 0.78,
     nodeDims: new Map(),
+    updates: null,
+    installingPack: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -555,6 +604,34 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
     const res = await fetch(base + path);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
+  }
+
+  async function apiPost(path, body) {
+    const base = apiBase();
+    if (!base && MODE === 'mcp-app') return null;
+    const res = await fetch(base + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return res.json();
+  }
+
+  let savePosTimer = 0;
+  function scheduleSavePositions() {
+    if (!state.currentWorkflow || !state.doc?.nodes?.length) return;
+    if (MODE !== 'web' && !STUDIO_URL) return;
+    clearTimeout(savePosTimer);
+    savePosTimer = setTimeout(() => {
+      const positions = {};
+      for (const node of state.doc.nodes) {
+        if (node.position && Number.isFinite(node.position.x) && Number.isFinite(node.position.y)) {
+          positions[node.id] = { x: Math.round(node.position.x), y: Math.round(node.position.y) };
+        }
+      }
+      apiPost('/api/wf-positions', { workflow: state.currentWorkflow, positions }).catch(() => {});
+    }, 280);
   }
 
   function renderSimpleMarkdown(md) {
@@ -625,10 +702,37 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
     return s && t && nodeKind(s) === 'wfNode' && nodeKind(t) === 'wfNode';
   }
 
+  let overlayRaf = 0;
+  let overlayNeedMeasure = false;
+  let overlayNeedMinimap = false;
+  function scheduleOverlayRender(opts = {}) {
+    if (!opts.skipMeasure) overlayNeedMeasure = true;
+    if (opts.minimap) overlayNeedMinimap = true;
+    if (overlayRaf) return;
+    overlayRaf = requestAnimationFrame(() => {
+      overlayRaf = 0;
+      const needMeasure = overlayNeedMeasure;
+      const needMinimap = overlayNeedMinimap;
+      overlayNeedMeasure = false;
+      overlayNeedMinimap = false;
+      renderEdges(!needMeasure);
+      if (needMinimap) renderMinimap();
+    });
+  }
+
+  let minimapRaf = 0;
+  function scheduleMinimap() {
+    if (minimapRaf) return;
+    minimapRaf = requestAnimationFrame(() => {
+      minimapRaf = 0;
+      renderMinimap();
+    });
+  }
+
   function applyTransform() {
     $('world').style.transform = \`translate(\${state.tx}px, \${state.ty}px) scale(\${state.scale})\`;
     $('zoom-pct').textContent = Math.round(state.scale * 100) + '%';
-    renderMinimap();
+    scheduleMinimap();
   }
 
   function measureNodes() {
@@ -740,6 +844,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
 
     renderGraph();
     requestAnimationFrame(fitView);
+    scheduleSavePositions();
     toast('已按拓扑层级整理画布布局');
   }
 
@@ -844,8 +949,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
             n.position = { x: Math.round(origX + dx), y: Math.round(origY + dy) };
             card.style.left = n.position.x + 'px';
             card.style.top = n.position.y + 'px';
-            renderEdges();
-            renderMinimap();
+            scheduleOverlayRender({ skipMeasure: true, minimap: true });
           }
         };
         const onUp = () => {
@@ -856,6 +960,8 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
             state.selectedId = state.selectedId === n.id ? null : n.id;
             renderGraph();
             renderInspector(state.selectedId ? n : null);
+          } else {
+            scheduleSavePositions();
           }
         };
         window.addEventListener('mousemove', onMove);
@@ -863,10 +969,10 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
       });
 
       card.addEventListener('mouseenter', () => {
-        if (state.hoveredId !== n.id) { state.hoveredId = n.id; renderEdges(); }
+        if (state.hoveredId !== n.id) { state.hoveredId = n.id; scheduleOverlayRender({ skipMeasure: true }); }
       });
       card.addEventListener('mouseleave', () => {
-        if (state.hoveredId === n.id) { state.hoveredId = null; renderEdges(); }
+        if (state.hoveredId === n.id) { state.hoveredId = null; scheduleOverlayRender({ skipMeasure: true }); }
       });
       layer.appendChild(card);
     }
@@ -878,7 +984,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
     $('hud-stats').textContent = \`\${nodes.length} 节点 · \${edges.length} 连线\`;
   }
 
-  function renderEdges() {
+  function renderEdges(skipMeasure = false) {
     const svg = $('edges-svg');
     svg.innerHTML = \`
       <defs>
@@ -901,7 +1007,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
       </defs>
     \`;
     if (!state.doc?.nodes?.length) return;
-    measureNodes();
+    if (!skipMeasure || state.nodeDims.size === 0) measureNodes();
 
     const byId = new Map(state.doc.nodes.map((n) => [n.id, n]));
     const edges = state.doc.edges || [];
@@ -1163,7 +1269,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
 
     const wfList = $('wf-list');
     if (!state.workflows.length) {
-      wfList.innerHTML = '<div class="empty-state">暂无工作流<br>可导入 .wflite.zip 或让 AI 创建</div>';
+      wfList.innerHTML = '<div class="empty-state">暂无工作流<br>可导入 .wf.zip 或让 AI 创建</div>';
     } else {
       wfList.innerHTML = '';
       for (const wf of state.workflows) {
@@ -1223,8 +1329,7 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
       state.workflows = data.workflows || [];
       state.runs = data.runs || [];
       if (!state.currentWorkflow && state.workflows.length) {
-        const pref = state.workflows.find((w) => w.name === '破甲制作');
-        state.currentWorkflow = pref ? pref.name : state.workflows[0].name;
+        state.currentWorkflow = state.workflows[0].name;
       }
       renderSidebar();
       if (state.currentWorkflow) await selectWorkflow(state.currentWorkflow, true);
@@ -1369,8 +1474,133 @@ export function renderStudioHtml(options: StudioHtmlOptions = {}): string {
     }
   }
 
+  function updateBadgeButton() {
+    const btn = $('btn-updates');
+    if (!btn) return;
+    const u = state.updates;
+    if (!u) return;
+    const updatable = u.updatablePackCount || 0;
+    const pluginNew = Boolean(u.plugin && u.plugin.updateAvailable && u.plugin.latestVersion);
+    if (pluginNew) {
+      btn.textContent = '↑ v' + u.plugin.latestVersion;
+      btn.classList.add('has-update');
+    } else if (updatable > 0) {
+      btn.textContent = '↑ ' + updatable + ' 包可更新';
+      btn.classList.add('has-update');
+    } else {
+      btn.textContent = 'v' + (u.currentVersion || '1.4.0');
+      btn.classList.remove('has-update');
+    }
+  }
+
+  function renderUpdateModal() {
+    const body = $('upd-body');
+    if (!body) return;
+    const u = state.updates;
+    if (!u) {
+      body.innerHTML = '<div class="empty-state">暂未获取更新信息，点击「立即检查」刷新。</div>';
+      return;
+    }
+    const p = u.plugin || null;
+    const pluginStatus = p && p.updateAvailable && p.latestVersion
+      ? \`<span class="upd-pill warn">发现新版本 v\${esc(p.latestVersion)}</span>\`
+      : '<span class="upd-pill ok">已是最新</span>';
+    const pluginLinks = [];
+    if (p && p.updateAvailable && p.releaseUrl) {
+      pluginLinks.push(\`<a class="btn primary" href="\${esc(p.releaseUrl)}" target="_blank" rel="noreferrer">发布说明</a>\`);
+    }
+    if (p && p.updateAvailable && p.localZipUrl) {
+      pluginLinks.push(\`<a class="btn" href="\${esc(p.localZipUrl)}" target="_blank" rel="noreferrer">下载本地包</a>\`);
+    }
+    const pluginHtml = \`
+      <div class="upd-card">
+        <div class="upd-meta">
+          <div class="upd-title">插件引擎 v\${esc(u.currentVersion || '1.4.0')} \${pluginStatus}</div>
+          <div class="upd-desc">\${u.error ? esc(u.error) : 'SHA-256 校验同步 · 离线静默降级'}</div>
+        </div>
+        <div class="upd-actions">\${pluginLinks.join('')}</div>
+      </div>
+    \`;
+
+    const packs = Array.isArray(u.packs) ? u.packs : [];
+    const packsHtml = packs.length
+      ? packs.map((pack) => {
+          const busy = state.installingPack === pack.name;
+          const badge = pack.status === 'up_to_date'
+            ? \`<span class="upd-pill ok">已最新 v\${esc(pack.version)}</span>\`
+            : pack.status === 'update_available'
+              ? \`<span class="upd-pill warn">v\${esc(pack.localVersion ?? 0)} → v\${esc(pack.version)}</span>\`
+              : \`<span class="upd-pill">未安装 · v\${esc(pack.version)}</span>\`;
+          const btnHtml = pack.status === 'up_to_date'
+            ? \`<button class="btn" data-open-wf="\${esc(pack.name)}">打开</button>\`
+            : \`<button class="btn \${pack.status === 'update_available' ? 'primary' : ''}" data-install-pack="\${esc(pack.name)}" \${state.installingPack ? 'disabled' : ''}>\${busy ? '校验安装中…' : (pack.status === 'update_available' ? '更新' : '安装')}</button>\`;
+          return \`
+            <div class="upd-card">
+              <div class="upd-meta">
+                <div class="upd-title">⚡ \${esc(pack.name)} \${badge}</div>
+                <div class="upd-desc">\${esc(pack.note || '')}\${pack.note ? ' · ' : ''}\${pack.nodeCount ?? 0} 节点 · \${pack.edgeCount ?? 0} 连线</div>
+              </div>
+              <div class="upd-actions">\${btnHtml}</div>
+            </div>
+          \`;
+        }).join('')
+      : '<div class="empty-state">尚无工作流清单，可在启动前设置 JAILBREAK_WORKFLOW_UPDATE_CATALOG_URL。</div>';
+
+    body.innerHTML = pluginHtml + '<div class="sec-head"><span>工作流库（SHA-256 校验）</span><span>' + packs.length + '</span></div>' + packsHtml;
+
+    for (const el of body.querySelectorAll('[data-open-wf]')) {
+      el.onclick = () => {
+        const name = el.getAttribute('data-open-wf');
+        $('upd-backdrop').classList.remove('open');
+        if (name) selectWorkflow(name);
+      };
+    }
+    for (const el of body.querySelectorAll('[data-install-pack]')) {
+      el.onclick = async () => {
+        const name = el.getAttribute('data-install-pack');
+        if (!name) return;
+        state.installingPack = name;
+        renderUpdateModal();
+        try {
+          const res = await apiPost('/api/updates/install', { name });
+          toast(res?.mode === 'merge' ? \`已无损更新「\${name}」至 v\${res.version}\` : \`已校验安装「\${name}」v\${res?.version ?? ''}\`);
+          await refreshAll();
+          await fetchUpdates(false);
+        } catch (err) {
+          toast('安装失败: ' + err.message);
+        } finally {
+          state.installingPack = null;
+          renderUpdateModal();
+        }
+      };
+    }
+  }
+
+  async function fetchUpdates(force = false) {
+    try {
+      const data = await apiGet('/api/updates' + (force ? '?force=1' : ''));
+      if (data) {
+        state.updates = data;
+        updateBadgeButton();
+        renderUpdateModal();
+      }
+    } catch (err) {
+      if (force) toast('检查更新失败: ' + err.message);
+    }
+  }
+
+  $('btn-updates').onclick = () => {
+    $('upd-backdrop').classList.add('open');
+    renderUpdateModal();
+    if (!state.updates) void fetchUpdates(true);
+  };
+  $('btn-upd-close').onclick = () => $('upd-backdrop').classList.remove('open');
+  $('upd-backdrop').onclick = (e) => { if (e.target === $('upd-backdrop')) $('upd-backdrop').classList.remove('open'); };
+  $('btn-upd-force').onclick = () => void fetchUpdates(true);
+
   if (MODE === 'web' || STUDIO_URL) {
     refreshAll();
+    void fetchUpdates(false);
     try {
       const es = new EventSource((apiBase() || '') + '/api/events');
       es.onmessage = () => refreshAll();

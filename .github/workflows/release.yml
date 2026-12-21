@@ -1,0 +1,121 @@
+name: release
+
+# 打 tag 即发布：构建 → 全套门禁 → npm（带 provenance）→ GitHub Release。
+# tag 约定见 AGENTS.md「发布与推送」：v<ver>。
+# 需要仓库 secret NPM_TOKEN（npmjs 官方源的 automation token）；
+# 没有 token 时只跑门禁与打包检查，不发布，并在日志里明说原因。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 真的发布到 npm 并建 Release（取消勾选＝只跑门禁）
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # 发布前先构建再验证：打包守卫读 lib/，没构建就整块跳过。
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm run notices:check
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+      - run: pnpm test
+
+      # 校验 tarball 真带了全部运行期文件（lib/、plugins/、assets/、llms.txt），防止发出空壳或缺文件。
+      # 先落盘清单再 grep：管道给 head/grep 会被 SIGPIPE 判 141，平白让发布失败。
+      - name: Inspect tarball
+        run: |
+          pnpm pack --pack-destination "$RUNNER_TEMP"
+          TGZ=$(ls "$RUNNER_TEMP"/*.tgz)
+          echo "tarball: $TGZ"
+          tar -tzf "$TGZ" > "$RUNNER_TEMP/list.txt"
+          if grep -Eq '(^|/)presets/|\.(wf|jbwf|wflite)\.zip$|/(accounts|calls)\.json$' "$RUNNER_TEMP/list.txt"; then
+            echo '安装包中包含工作流或本机数据，拒绝发布'
+            exit 1
+          fi
+          wc -l "$RUNNER_TEMP/list.txt"
+          sed -n '1,60p' "$RUNNER_TEMP/list.txt"
+          for required in \
+            package/lib/index.mjs \
+            package/lib/client.js \
+            package/lib/universal.mjs \
+            package/lib/cli.mjs \
+            package/lib/canvas.js \
+            package/plugins/antigravity/plugin.json \
+            package/assets/arch-universal.png \
+            package/assets/hero.zh.png \
+            package/assets/hero.en.png \
+            package/assets/pipeline-closed-loop.png \
+            package/assets/canvas-v3.webp \
+            package/assets/canvas-distillery-v2.webp \
+            package/assets/canvas-pojia.webp \
+            package/assets/poyazhi-flow.webp \
+            package/assets/poyazhi-sidebar.webp \
+            package/README.ja.md \
+            package/llms.txt \
+            package/README.en.md \
+            package/CHANGELOG.md; do
+            grep -qx "$required" "$RUNNER_TEMP/list.txt" || { echo "缺少 $required，拒绝发布"; exit 1; }
+          done
+
+      # 再出一份 zip：桌面端「安装第三方插件 → 本地目录」需要解压，双击解压比 tar 友好。
+      # 同时在无 node_modules 的干净解压目录里跑 CLI 烟测，确保解压即用。
+      - name: Build zip for local-directory install
+        run: |
+          TGZ=$(ls "$RUNNER_TEMP"/*.tgz)
+          mkdir -p "$RUNNER_TEMP/unz"
+          tar -xzf "$TGZ" -C "$RUNNER_TEMP/unz"
+          node "$RUNNER_TEMP/unz/package/lib/cli.mjs" help > /dev/null
+          cd "$RUNNER_TEMP/unz"
+          python3 -m zipfile -c "$RUNNER_TEMP/dsh-jailbreak-workflow-local.zip" package
+
+      - name: Publish to npm
+        if: env.NODE_AUTH_TOKEN != '' && (github.event_name == 'push' || inputs.publish)
+        run: npm publish "$RUNNER_TEMP"/*.tgz --provenance --access public
+
+      - name: Skip publish (no token)
+        if: env.NODE_AUTH_TOKEN == ''
+        run: echo "::warning::NPM_TOKEN 未配置，只跑了门禁与打包检查，未发布。"
+
+      - name: Upload artifacts to the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-jailbreak-workflow-dist
+          path: |
+            ${{ runner.temp }}/*.tgz
+            ${{ runner.temp }}/*.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/*.tgz "$RUNNER_TEMP"/*.zip --clobber

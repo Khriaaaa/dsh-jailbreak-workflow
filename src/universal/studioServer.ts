@@ -12,13 +12,15 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { WorkflowLiteArgs } from '../host/tool/handler.ts'
+import type { WorkflowToolArgs } from '../host/tool/handler.ts'
 import type { StudioChangeEvent, UniversalRuntime } from './runtime.ts'
 import { renderStudioHtml } from './studioHtml.ts'
 
 export interface StudioServerOptions {
   host?: string
   port?: number
+  /** Extra browser origins allowed to call the local Studio API. Defaults to same-origin + `ALLOWED_ORIGINS`. */
+  allowedOrigins?: readonly string[]
 }
 
 export interface RunningStudioServer {
@@ -28,13 +30,49 @@ export interface RunningStudioServer {
   close(): Promise<void>
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function parseOriginAllowlist(raw: string | undefined): string[] {
+  if (!raw) return []
+  const out: string[] = []
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim()
+    if (!trimmed || trimmed === '*') continue
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        out.push(parsed.origin)
+      }
+    } catch {
+      // Ignore malformed origin entries.
+    }
+  }
+  return out
+}
+
+function corsHeaders(
+  origin: string | undefined,
+  allowed: ReadonlySet<string>,
+): Record<string, string> {
+  if (origin && allowed.has(origin)) {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      Vary: 'Origin',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    }
+  }
+  return { Vary: 'Origin' }
+}
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  cors: Record<string, string>,
+): void {
   const payload = JSON.stringify(body)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    ...cors,
     'Cache-Control': 'no-store',
   })
   res.end(payload)
@@ -74,15 +112,29 @@ export async function startStudioServer(
   }
   runtime.events.on('change', onChange)
 
+  const allowed = new Set<string>([
+    ...parseOriginAllowlist(process.env.ALLOWED_ORIGINS),
+    ...(options.allowedOrigins ? parseOriginAllowlist(options.allowedOrigins.join(',')) : []),
+  ])
+
   const server: Server = createServer(async (req, res) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+    const cors = corsHeaders(origin, allowed)
+    const reply = (status: number, body: unknown) => sendJson(res, status, body, cors)
     try {
       if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type',
-        })
+        if (origin && !allowed.has(origin)) {
+          res.writeHead(403, { Vary: 'Origin' })
+          res.end()
+          return
+        }
+        res.writeHead(204, cors)
         res.end()
+        return
+      }
+
+      if (req.method === 'POST' && origin && !allowed.has(origin)) {
+        reply(403, { error: { code: 'forbidden', message: 'Origin not allowed' } })
         return
       }
 
@@ -102,7 +154,7 @@ export async function startStudioServer(
       }
 
       if (req.method === 'GET' && pathname === '/healthz') {
-        sendJson(res, 200, { ok: true, dataDir: runtime.dataDir })
+        reply(200, { ok: true, dataDir: runtime.dataDir })
         return
       }
 
@@ -111,7 +163,7 @@ export async function startStudioServer(
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
+          ...cors,
         })
         res.write(
           `data: ${JSON.stringify({ kind: 'connected', at: new Date().toISOString() })}\n\n`,
@@ -124,19 +176,15 @@ export async function startStudioServer(
       }
 
       if (req.method === 'GET' && (pathname === '/api/workflows' || pathname === '/api/wf-list')) {
-        const listed = await runtime.repository.list()
-        const runs = await runtime.runs.list(undefined, true)
-        const workflows = await Promise.all(
-          listed.workflows.map(async (item) => {
-            const loaded = await runtime.repository.load(item.name)
-            return {
-              ...item,
-              nodeCount: loaded.document?.nodes.length ?? 0,
-              edgeCount: loaded.document?.edges.length ?? 0,
-            }
-          }),
-        )
-        sendJson(res, 200, {
+        const [listed, runs] = await Promise.all([
+          runtime.repository.list(),
+          runtime.runs.list(undefined, true),
+        ])
+        const workflows = listed.workflows.map((item) => ({
+          ...item,
+          edgeCount: item.edgeCount ?? 0,
+        }))
+        reply(200, {
           workflows,
           templates: listed.templates,
           runs,
@@ -149,26 +197,26 @@ export async function startStudioServer(
         const workflow = url.searchParams.get('name') ?? ''
         const loaded = await runtime.repository.load(workflow)
         if (!loaded.exists) {
-          sendJson(res, 404, {
+          reply(404, {
             error: { code: 'not_found', message: `Workflow ${workflow} not found` },
           })
           return
         }
-        sendJson(res, 200, loaded)
+        reply(200, loaded)
         return
       }
 
       if (req.method === 'GET' && pathname === '/api/wf-plan') {
         const workflow = url.searchParams.get('name') ?? ''
         const compiled = await runtime.callTool({ action: 'compile', workflow, full: true })
-        sendJson(res, 200, compiled)
+        reply(200, compiled)
         return
       }
 
       if (req.method === 'GET' && pathname === '/api/wf-run') {
         const id = url.searchParams.get('id') ?? ''
         const state = await runtime.callTool({ action: 'state', instance: id })
-        sendJson(res, 200, state)
+        reply(200, state)
         return
       }
 
@@ -180,7 +228,7 @@ export async function startStudioServer(
           workflow,
           full: true,
         })
-        sendJson(res, 200, compiled)
+        reply(200, compiled)
         return
       }
 
@@ -189,18 +237,18 @@ export async function startStudioServer(
         const workflow = decodeURIComponent(wfMatch[1])
         const loaded = await runtime.repository.load(workflow)
         if (!loaded.exists) {
-          sendJson(res, 404, {
+          reply(404, {
             error: { code: 'not_found', message: `Workflow ${workflow} not found` },
           })
           return
         }
-        sendJson(res, 200, loaded)
+        reply(200, loaded)
         return
       }
 
       if (req.method === 'GET' && pathname === '/api/runs') {
         const runs = await runtime.runs.list(undefined, true)
-        sendJson(res, 200, { runs })
+        reply(200, { runs })
         return
       }
 
@@ -208,24 +256,110 @@ export async function startStudioServer(
       if (req.method === 'GET' && runMatch?.[1] !== undefined) {
         const id = decodeURIComponent(runMatch[1])
         const state = await runtime.callTool({ action: 'state', instance: id })
-        sendJson(res, 200, state)
+        reply(200, state)
+        return
+      }
+
+      if (req.method === 'GET' && pathname === '/api/updates') {
+        const forceParam = url.searchParams.get('force')
+        const force = forceParam === '1' || forceParam === 'true'
+        const status = await runtime.checkUpdates({ force })
+        reply(200, status)
+        return
+      }
+
+      if (req.method === 'POST' && pathname === '/api/updates/install') {
+        const body = (await readJsonBody(req)) as {
+          name?: unknown
+          overwriteSkills?: unknown
+        }
+        const name = typeof body?.name === 'string' ? body.name.trim() : ''
+        if (!name) {
+          reply(400, { error: { code: 'invalid_args', message: 'name is required' } })
+          return
+        }
+        const outcome = await runtime.installOfficialPack({
+          name,
+          ...(body.overwriteSkills === true ? { overwriteSkills: true } : {}),
+        })
+        if (!outcome.ok) {
+          reply(outcome.error.code === 'not_found' ? 404 : 400, { error: outcome.error })
+          return
+        }
+        reply(200, { ok: true, ...outcome.result })
+        return
+      }
+
+      if (req.method === 'POST' && pathname === '/api/wf-positions') {
+        const body = (await readJsonBody(req)) as {
+          workflow?: unknown
+          positions?: unknown
+        }
+        const workflow = typeof body?.workflow === 'string' ? body.workflow : ''
+        const positions =
+          body?.positions !== null && typeof body?.positions === 'object'
+            ? (body.positions as Record<string, { x?: unknown; y?: unknown }>)
+            : null
+        if (!workflow || positions === null) {
+          reply(400, {
+            error: { code: 'invalid_args', message: 'workflow and positions are required' },
+          })
+          return
+        }
+        const loaded = await runtime.repository.load(workflow)
+        if (!loaded.exists || !loaded.loadable || loaded.document === null) {
+          reply(404, {
+            error: { code: 'not_found', message: `Workflow ${workflow} not found` },
+          })
+          return
+        }
+        const nextNodes = loaded.document.nodes.map((node) => {
+          const pos = positions[node.id]
+          if (
+            pos !== undefined &&
+            typeof pos.x === 'number' &&
+            Number.isFinite(pos.x) &&
+            typeof pos.y === 'number' &&
+            Number.isFinite(pos.y)
+          ) {
+            return { ...node, position: { x: Math.round(pos.x), y: Math.round(pos.y) } }
+          }
+          return node
+        })
+        const saved = await runtime.repository.save(
+          workflow,
+          { ...loaded.document, nodes: nextNodes },
+          { baseHash: loaded.hash },
+        )
+        if (!saved.ok) {
+          reply(409, { error: saved.error })
+          return
+        }
+        reply(200, { ok: true, hash: saved.result.hash })
         return
       }
 
       if (req.method === 'POST' && pathname === '/api/tool') {
-        const body = (await readJsonBody(req)) as WorkflowLiteArgs
+        const body = (await readJsonBody(req)) as WorkflowToolArgs
         if (!body || typeof body !== 'object' || typeof body.action !== 'string') {
-          sendJson(res, 400, { error: { code: 'invalid_args', message: 'action is required' } })
+          reply(400, { error: { code: 'invalid_args', message: 'action is required' } })
+          return
+        }
+        // 旧版 Studio 只提供预览，不能通过跨域工具入口触发账号计费。
+        if (body.action === 'compile' && body.full !== true) {
+          reply(400, {
+            error: { code: 'blocked', message: 'Use workflow_canvas or MCP for execution.' },
+          })
           return
         }
         const result = await runtime.callTool(body)
-        sendJson(res, 200, result)
+        reply(200, result)
         return
       }
 
-      sendJson(res, 404, { error: { code: 'not_found', message: `Unknown route: ${pathname}` } })
+      reply(404, { error: { code: 'not_found', message: `Unknown route: ${pathname}` } })
     } catch (err) {
-      sendJson(res, 500, {
+      reply(500, {
         error: {
           code: 'io_error',
           message: err instanceof Error ? err.message : String(err),
@@ -244,6 +378,11 @@ export async function startStudioServer(
 
   const addr = server.address() as AddressInfo
   const url = `http://${host}:${addr.port}`
+  allowed.add(url)
+  if (host === '127.0.0.1' || host === 'localhost') {
+    allowed.add(`http://127.0.0.1:${addr.port}`)
+    allowed.add(`http://localhost:${addr.port}`)
+  }
 
   return {
     url,

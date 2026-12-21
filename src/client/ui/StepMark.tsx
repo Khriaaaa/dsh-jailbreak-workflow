@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 步骤的图标块：卡片、面板、步骤库、连接清单里认一个步骤的那个小色块。
+ * dsh-jailbreak-workflow — 步骤的图标块：卡片、面板、步骤库、连接清单里认一个步骤的那个小色块。
  *
  * 样子取自步骤自己的 `data.icon` / `data.color`，没存的按 id 猜（`shared/appearance.ts`）。
  *

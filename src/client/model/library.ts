@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 步骤库的内容，与「库 → 画布」的拖放载荷。
+ * dsh-jailbreak-workflow — 步骤库的内容，与「库 → 画布」的拖放载荷。
  *
  * 内置步骤是**起点不是规范**：开箱即用的提示词骨架，插进图里之后随便改。没有它们，
  * 一张新图只能从空白提示词写起。文案全部走 locale 词典（键名在这里，正文在 `i18n.ts`）。
@@ -269,7 +269,7 @@ export function starterGraph(t: T): {
 // ─────────────────────────────────────────────────────────────
 
 /** 自定义 MIME，免得跟别处的拖放撞车。 */
-export const DND_MIME = 'application/x-workflow-lite-step'
+export const DND_MIME = 'application/x-jailbreak-workflow-step'
 
 /** 从库里拿出来的东西：空白步骤、内置步骤，或磁盘上的节点模板。 */
 export type StepSource =

@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 图的语义分析：环、回边、执行批次、出边形态。
+ * dsh-jailbreak-workflow — 图的语义分析：环、回边、执行批次、出边形态。
  *
  * 允许成环之后，编译器最要紧的四件事都在这里一次算清：
  * - **环 = 强连通分量**（SCC）。一个 SCC 就是一个循环体。
@@ -28,16 +28,19 @@ import type {
 
 /** 按**码位序**比较两个字符串（`localeCompare` 会随 locale 变，不能用）。 */
 export function compareByCodepoint(a: string, b: string): number {
-  const left = [...a]
-  const right = [...b]
-  const shared = Math.min(left.length, right.length)
-  for (let i = 0; i < shared; i += 1) {
-    const ca = left[i]?.codePointAt(0)
-    const cb = right[i]?.codePointAt(0)
-    if (ca === undefined || cb === undefined) break
+  if (a === b) return 0
+  let i = 0
+  let j = 0
+  const lenA = a.length
+  const lenB = b.length
+  while (i < lenA && j < lenB) {
+    const ca = a.codePointAt(i) as number
+    const cb = b.codePointAt(j) as number
     if (ca !== cb) return ca - cb
+    i += ca > 0xffff ? 2 : 1
+    j += cb > 0xffff ? 2 : 1
   }
-  return left.length - right.length
+  return i < lenA ? 1 : j < lenB ? -1 : 0
 }
 
 /** 排序助手：按 `id` 码位序升序。 */
@@ -94,19 +97,26 @@ export function analyzeGraph(document: WorkflowDocument): GraphAnalysis {
   const steps = document.nodes.filter(isStep)
   const nodeIds = steps.map((node) => node.id).sort(byId)
   const known = new Set(document.nodes.map((node) => idKey(node.id)))
-  const stepKeys = new Set(nodeIds.map(idKey))
+  const keyToId = new Map<string, string>()
+  for (const id of nodeIds) {
+    const key = idKey(id)
+    if (!keyToId.has(key)) keyToId.set(key, id)
+  }
 
   const edgesById = new Map<string, WorkflowEdge>()
   const danglingEdges: WorkflowEdge[] = []
+  const liveEdges: WorkflowEdge[] = []
   for (const edge of document.edges) {
     edgesById.set(edge.id, edge)
-    if (!known.has(idKey(edge.source)) || !known.has(idKey(edge.target))) {
+    const srcKey = idKey(edge.source)
+    const tgtKey = idKey(edge.target)
+    if (!known.has(srcKey) || !known.has(tgtKey)) {
       danglingEdges.push(edge)
     }
+    if (keyToId.has(srcKey) && keyToId.has(tgtKey)) {
+      liveEdges.push(edge)
+    }
   }
-  const liveEdges = document.edges.filter(
-    (edge) => stepKeys.has(idKey(edge.source)) && stepKeys.has(idKey(edge.target)),
-  )
 
   const outMap = new Map<string, WorkflowEdge[]>()
   const inMap = new Map<string, WorkflowEdge[]>()
@@ -115,44 +125,51 @@ export function analyzeGraph(document: WorkflowDocument): GraphAnalysis {
     inMap.set(id, [])
   }
   for (const edge of liveEdges) {
-    outMap.get(resolveKey(nodeIds, edge.source))?.push(edge)
-    inMap.get(resolveKey(nodeIds, edge.target))?.push(edge)
+    outMap.get(resolveKey(keyToId, edge.source))?.push(edge)
+    inMap.get(resolveKey(keyToId, edge.target))?.push(edge)
   }
 
   const shapes = new Map<string, EdgeShape>()
   for (const id of nodeIds) shapes.set(id, classifyShape(outMap.get(id) ?? []))
 
-  const sccs = stronglyConnected(nodeIds, liveEdges, outMap)
+  const sccs = stronglyConnected(nodeIds, keyToId, outMap)
   const backEdges = new Set<string>()
   const cycles: CycleGroup[] = []
-  const produced = producersRead(document, nodeIds)
+  let produced: Map<string, Set<string>> | null = null
 
   for (const members of sccs) {
     const set = new Set(members)
     const isSelfLoop =
-      members.length === 1 && (outMap.get(members[0] ?? '') ?? []).some((e) => set.has(e.target))
+      members.length === 1 &&
+      (outMap.get(members[0] ?? '') ?? []).some((e) => set.has(resolveKey(keyToId, e.target)))
     if (members.length === 1 && !isSelfLoop) continue
 
     // SCC 的入口：被环外入边指向的节点；没有则挑最像起点的那个（见 loopStart）。
-    const entry =
-      members.find((id) =>
-        (inMap.get(id) ?? []).some((edge) => !set.has(resolveKey(nodeIds, edge.source))),
-      ) ?? loopStart(members, set, inMap, nodeIds, produced)
+    let entry = members.find((id) =>
+      (inMap.get(id) ?? []).some((edge) => !set.has(resolveKey(keyToId, edge.source))),
+    )
+    if (entry === undefined) {
+      if (produced === null) produced = producersRead(document, keyToId)
+      entry = loopStart(members, set, inMap, keyToId, produced)
+    }
     if (entry === undefined) continue
 
-    const back = findBackEdges(entry, set, outMap)
+    const back = findBackEdges(entry, set, keyToId, outMap)
     for (const id of back) backEdges.add(id)
+    const exits: string[] = []
+    for (const id of members) {
+      for (const edge of outMap.get(id) ?? []) {
+        if (!set.has(resolveKey(keyToId, edge.target)) && edgeWhen(edge) !== undefined) {
+          exits.push(edge.id)
+        }
+      }
+    }
+    exits.sort(byId)
     cycles.push({
       nodes: members,
       backEdges: [...back].sort(byId),
       entry,
-      exits: members
-        .flatMap((id) => outMap.get(id) ?? [])
-        .filter(
-          (edge) => !set.has(resolveKey(nodeIds, edge.target)) && edgeWhen(edge) !== undefined,
-        )
-        .map((edge) => edge.id)
-        .sort(byId),
+      exits,
     })
   }
   cycles.sort((a, b) => byId(a.entry, b.entry))
@@ -162,11 +179,11 @@ export function analyzeGraph(document: WorkflowDocument): GraphAnalysis {
   for (const id of nodeIds) {
     predecessors.set(
       id,
-      (inMap.get(id) ?? []).map((edge) => resolveKey(nodeIds, edge.source)).sort(byId),
+      (inMap.get(id) ?? []).map((edge) => resolveKey(keyToId, edge.source)).sort(byId),
     )
     successors.set(
       id,
-      (outMap.get(id) ?? []).map((edge) => resolveKey(nodeIds, edge.target)).sort(byId),
+      (outMap.get(id) ?? []).map((edge) => resolveKey(keyToId, edge.target)).sort(byId),
     )
   }
 
@@ -176,7 +193,7 @@ export function analyzeGraph(document: WorkflowDocument): GraphAnalysis {
     shapes,
     backEdges,
     cycles,
-    batches: layerIntoBatches(nodeIds, outMap, inMap, backEdges),
+    batches: layerIntoBatches(nodeIds, keyToId, outMap, inMap, backEdges),
     predecessors,
     successors,
     danglingEdges,
@@ -184,27 +201,29 @@ export function analyzeGraph(document: WorkflowDocument): GraphAnalysis {
 }
 
 /** 把边端点映射回**原样大小写的规范 id**（图内大小写不敏感唯一，但显示要一致）。 */
-function resolveKey(nodeIds: readonly string[], raw: string): string {
-  const key = idKey(raw)
-  return nodeIds.find((id) => idKey(id) === key) ?? raw
+function resolveKey(keyToId: ReadonlyMap<string, string>, raw: string): string {
+  return keyToId.get(idKey(raw)) ?? raw
 }
 
 /** 每个步骤读的资源是哪些步骤整份产出的（在原文件上更新的不算：那份东西本来就在）。 */
 function producersRead(
   document: WorkflowDocument,
-  nodeIds: readonly string[],
+  keyToId: ReadonlyMap<string, string>,
 ): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>()
   for (const info of resourceGraph(document).values()) {
     const producers = info.writers
       .filter((writer) => !writer.update)
-      .map((writer) => resolveKey(nodeIds, writer.id))
+      .map((writer) => resolveKey(keyToId, writer.id))
     if (producers.length === 0) continue
     for (const reader of info.readers) {
-      const key = resolveKey(nodeIds, reader)
-      const set = result.get(key) ?? new Set<string>()
+      const key = resolveKey(keyToId, reader)
+      let set = result.get(key)
+      if (set === undefined) {
+        set = new Set<string>()
+        result.set(key, set)
+      }
       for (const producer of producers) set.add(producer)
-      result.set(key, set)
     }
   }
   return result
@@ -221,14 +240,20 @@ function loopStart(
   members: readonly string[],
   set: ReadonlySet<string>,
   inMap: Map<string, WorkflowEdge[]>,
-  nodeIds: readonly string[],
+  keyToId: ReadonlyMap<string, string>,
   produced: Map<string, Set<string>>,
 ): string | undefined {
-  const ready = (id: string): boolean =>
-    ![...(produced.get(id) ?? [])].some((producer) => producer !== id && set.has(producer))
+  const ready = (id: string): boolean => {
+    const producers = produced.get(id)
+    if (producers === undefined) return true
+    for (const producer of producers) {
+      if (producer !== id && set.has(producer)) return false
+    }
+    return true
+  }
   const jumpedTo = (id: string): boolean =>
     (inMap.get(id) ?? [])
-      .filter((edge) => set.has(resolveKey(nodeIds, edge.source)))
+      .filter((edge) => set.has(resolveKey(keyToId, edge.source)))
       .every((edge) => edgeWhen(edge) !== undefined)
   return (
     members.find((id) => ready(id) && jumpedTo(id)) ??
@@ -244,6 +269,7 @@ function loopStart(
  */
 function layerIntoBatches(
   nodeIds: readonly string[],
+  keyToId: ReadonlyMap<string, string>,
   outMap: Map<string, WorkflowEdge[]>,
   inMap: Map<string, WorkflowEdge[]>,
   backEdges: ReadonlySet<string>,
@@ -255,41 +281,60 @@ function layerIntoBatches(
     indegree.set(id, 0)
   }
   for (const id of nodeIds) {
+    const list = forwardOut.get(id)
+    if (list === undefined) continue
     for (const edge of outMap.get(id) ?? []) {
       if (backEdges.has(edge.id)) continue
-      const target = resolveKey(nodeIds, edge.target)
-      forwardOut.get(id)?.push(target)
-      indegree.set(target, (indegree.get(target) ?? 0) + 1)
+      list.push(resolveKey(keyToId, edge.target))
     }
+    list.sort(byId)
   }
-  // 有环外入边但入度被回边吃掉的节点，入度要按"非回边入边"重算。
+  // 按非回边入边计入度，确保与 inMap 一致。
   for (const id of nodeIds) {
-    const forwardIn = (inMap.get(id) ?? []).filter((edge) => !backEdges.has(edge.id)).length
+    let forwardIn = 0
+    for (const edge of inMap.get(id) ?? []) {
+      if (!backEdges.has(edge.id)) forwardIn += 1
+    }
     indegree.set(id, forwardIn)
   }
 
   const depth = new Map<string, number>()
-  const queue = nodeIds.filter((id) => (indegree.get(id) ?? 0) === 0)
-  for (const id of queue) depth.set(id, 0)
+  const queue: string[] = []
+  for (const id of nodeIds) {
+    if ((indegree.get(id) ?? 0) === 0) {
+      queue.push(id)
+      depth.set(id, 0)
+    }
+  }
   const pending = new Map(indegree)
   let head = 0
   while (head < queue.length) {
     const id = queue[head]
     head += 1
     if (id === undefined) break
-    for (const target of (forwardOut.get(id) ?? []).sort(byId)) {
-      depth.set(target, Math.max(depth.get(target) ?? 0, (depth.get(id) ?? 0) + 1))
+    const nextDepth = (depth.get(id) ?? 0) + 1
+    for (const target of forwardOut.get(id) ?? []) {
+      const prev = depth.get(target) ?? 0
+      if (nextDepth > prev) depth.set(target, nextDepth)
       const left = (pending.get(target) ?? 0) - 1
       pending.set(target, left)
       if (left <= 0) queue.push(target)
     }
   }
 
+  let maxDepth = 0
+  for (const id of nodeIds) {
+    const d = depth.get(id) ?? 0
+    if (d > maxDepth) maxDepth = d
+  }
+  const buckets: string[][] = Array.from({ length: maxDepth + 1 }, () => [])
+  // `nodeIds` 已按码位序排列，按序分桶即保持每批内码位序。
+  for (const id of nodeIds) {
+    buckets[depth.get(id) ?? 0]?.push(id)
+  }
   const batches: ExecutionBatch[] = []
-  const maxDepth = Math.max(0, ...nodeIds.map((id) => depth.get(id) ?? 0))
-  for (let level = 0; level <= maxDepth; level += 1) {
-    const nodes = nodeIds.filter((id) => (depth.get(id) ?? 0) === level)
-    if (nodes.length > 0) batches.push({ nodes: [...nodes].sort(byId) })
+  for (const nodes of buckets) {
+    if (nodes.length > 0) batches.push({ nodes })
   }
   return batches
 }
@@ -297,7 +342,7 @@ function layerIntoBatches(
 /** 迭代版 Tarjan——避免深图上递归爆栈。返回的每个分量内部按 `id` 码位序。 */
 function stronglyConnected(
   nodeIds: readonly string[],
-  edges: readonly WorkflowEdge[],
+  keyToId: ReadonlyMap<string, string>,
   outMap: Map<string, WorkflowEdge[]>,
 ): string[][] {
   const index = new Map<string, number>()
@@ -307,8 +352,11 @@ function stronglyConnected(
   const result: string[][] = []
   let counter = 0
 
-  const adjacent = (id: string): string[] =>
-    (outMap.get(id) ?? []).map((edge) => resolveKey(nodeIds, edge.target)).sort(byId)
+  // 预先按码位序建好邻接表，避免 DFS 每步重复映射与排序。
+  const adj = new Map<string, string[]>()
+  for (const id of nodeIds) {
+    adj.set(id, (outMap.get(id) ?? []).map((edge) => resolveKey(keyToId, edge.target)).sort(byId))
+  }
 
   for (const root of nodeIds) {
     if (index.has(root)) continue
@@ -323,7 +371,7 @@ function stronglyConnected(
     while (frames.length > 0) {
       const frame = frames[frames.length - 1]
       if (frame === undefined) break
-      const neighbours = adjacent(frame.id)
+      const neighbours = adj.get(frame.id) ?? []
       if (frame.next < neighbours.length) {
         const target = neighbours[frame.next]
         frame.next += 1
@@ -358,37 +406,60 @@ function stronglyConnected(
       }
     }
   }
-  void edges
   return result
 }
 
 /**
- * 在 SCC 内做一次 DFS，收集**指向当前 DFS 栈上祖先**的边——即回边。
+ * 在 SCC 内做一次迭代 DFS，收集**指向当前 DFS 栈上祖先**的边——即回边。
  * 起点是入口节点；自环（指向自己）也算。
  */
 function findBackEdges(
   entry: string,
   members: ReadonlySet<string>,
+  keyToId: ReadonlyMap<string, string>,
   outMap: Map<string, WorkflowEdge[]>,
 ): Set<string> {
   const back = new Set<string>()
   const onPath = new Set<string>()
   const visited = new Set<string>()
 
-  const walk = (id: string): void => {
-    visited.add(id)
-    onPath.add(id)
-    const outgoing = [...(outMap.get(id) ?? [])].sort((a, b) => byId(a.id, b.id))
-    for (const edge of outgoing) {
-      const target = edge.target
-      if (!members.has(target)) continue
-      if (onPath.has(target)) {
-        back.add(edge.id)
+  const walk = (start: string): void => {
+    visited.add(start)
+    onPath.add(start)
+    const frames: Array<{ id: string; outgoing: WorkflowEdge[]; next: number }> = [
+      {
+        id: start,
+        outgoing: [...(outMap.get(start) ?? [])].sort((a, b) => byId(a.id, b.id)),
+        next: 0,
+      },
+    ]
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1]
+      if (frame === undefined) break
+      if (frame.next < frame.outgoing.length) {
+        const edge = frame.outgoing[frame.next]
+        frame.next += 1
+        if (edge === undefined) continue
+        const target = resolveKey(keyToId, edge.target)
+        if (!members.has(target)) continue
+        if (onPath.has(target)) {
+          back.add(edge.id)
+          continue
+        }
+        if (!visited.has(target)) {
+          visited.add(target)
+          onPath.add(target)
+          frames.push({
+            id: target,
+            outgoing: [...(outMap.get(target) ?? [])].sort((a, b) => byId(a.id, b.id)),
+            next: 0,
+          })
+        }
         continue
       }
-      if (!visited.has(target)) walk(target)
+      frames.pop()
+      onPath.delete(frame.id)
     }
-    onPath.delete(id)
   }
 
   walk(entry)

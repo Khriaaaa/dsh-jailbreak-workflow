@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 时间的显示。
+ * dsh-jailbreak-workflow — 时间的显示。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/model/time
  */

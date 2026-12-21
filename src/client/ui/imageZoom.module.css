@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 放大看图（ImageZoom）。模态框的骨架（标题行、底栏、圆角、阴影）用 overlay.module.css 的 sheet 系列，
+ * dsh-jailbreak-workflow — 放大看图（ImageZoom）。模态框的骨架（标题行、底栏、圆角、阴影）用 overlay.module.css 的 sheet 系列，
  * 这里只管工具、画布和图本身。颜色全走主题变量；图的移动只动 transform 与 opacity。
  */
 

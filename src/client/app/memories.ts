@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 前端这边的记忆库：一份列表，画布卡片、属性面板、「记忆」页、「版本」框共用。
+ * dsh-jailbreak-workflow — 前端这边的记忆库：一份列表，画布卡片、属性面板、「记忆」页、「版本」框共用。
  *
  * 一个 RPC 连接一份（{@link memoryStore}）；谁先要谁去读，读着的时候别人再要就等同一趟。
  * 建、改、删之后就地换掉那一行，再在后台重读一遍（在用的工作流、大小这些主机算的东西跟着对上）。
@@ -12,7 +12,7 @@ import type { MemoryEntry } from '../../shared/memoryLib.ts'
 import { idKey } from '../../shared/model.ts'
 import type { MemoryType } from '../../shared/types.ts'
 import type { MemoryCreateRequest, MemoryUpdateRequest } from '../../shared/wire.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import type { BrowseSource } from './useBrowse.ts'
 
 export interface MemorySnapshot {
@@ -33,10 +33,10 @@ export interface MemoryStore {
   source(id: string, version?: number): BrowseSource
 }
 
-const stores = new WeakMap<WorkflowLiteRpc, MemoryStore>()
+const stores = new WeakMap<WorkflowRpc, MemoryStore>()
 
 /** 这个 RPC 连接上的记忆库（一个连接一份）。 */
-export function memoryStore(rpc: WorkflowLiteRpc): MemoryStore {
+export function memoryStore(rpc: WorkflowRpc): MemoryStore {
   let store = stores.get(rpc)
   if (store === undefined) {
     store = createMemoryStore(rpc)
@@ -45,7 +45,7 @@ export function memoryStore(rpc: WorkflowLiteRpc): MemoryStore {
   return store
 }
 
-function createMemoryStore(rpc: WorkflowLiteRpc): MemoryStore {
+function createMemoryStore(rpc: WorkflowRpc): MemoryStore {
   let state: MemorySnapshot = { entries: null, error: null }
   let pending: Promise<void> | null = null
   const listeners = new Set<() => void>()

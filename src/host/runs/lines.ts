@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 日志、纯文本按行读（`run/lines`）：画布上只拿要显示的那几十行，不整份读进来。
+ * dsh-jailbreak-workflow — 日志、纯文本按行读（`run/lines`）：画布上只拿要显示的那几十行，不整份读进来。
  *
  * 三种读法：
  * - `tail`：从末尾（或 `before`，往上翻页时上一回的开头）往前一块一块读，凑够 `limit` 行就停；

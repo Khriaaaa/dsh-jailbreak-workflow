@@ -1,40 +1,18 @@
-/**
- * dsh-workflow-lite — 画布的后端路由。
- *
- * 一个 endpoint 一条精确 Fetch 路由，挂在共享 Connection 的 `/api` 通道上
- * （与生态里其它插件同一条路）。载波负责 Host/Origin + 浏览器会话策略，
- * 我们只解码标准 `client-request` 信封、分派、再按标准 `server-response` 回。
- *
- * 注册走 `ctx.inject(['connection'])` 的子上下文——这样**插件在没有 web 的 profile 里
- * 也能只带工具起来**（RPC 是画布专用，缺它不该让整个插件停摆）。
- *
- * 入参一律**从原始记录里逐字段读**（不做类型断言）；图文档走 `normalizeDocument`
- * 做形状归一，坏形状在这里就被挡成 `invalid_args`，不会渗进仓储。
- *
- * @module @minglink/dsh-jailbreak-workflow/host/rpc
- */
-
-import type { Context } from '@deepseek-ai/cordis'
-import {
-  type ConnectionRpcResult,
-  clientRequestSchema,
-  RpcId,
-} from '@deepseek-ai/dsh-client-connection'
+/** DSH 和本机桌面画布共用同一套路由与参数校验，传输层独立处理连接与来源。 */
+import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
 import type { MemoryVersionEntry } from '../shared/memoryLib.ts'
 import { normalizeDocument, readNodeData as readDataFields } from '../shared/model.ts'
+import { usesStepModels } from '../shared/models.ts'
 import type { PackMemoryAction, PackSkillAction } from '../shared/pack.ts'
 import { memoryRefs } from '../shared/presets.ts'
 import type { StateEdit } from '../shared/runState.ts'
 import type { SkillBrowseRequest, SkillBuildRequest, SkillMeta } from '../shared/skillPack.ts'
 import type { MemoryType, NodeData } from '../shared/types.ts'
 import {
-  endpointName,
   type GraphLoadResponse,
   type LineFilter,
   RUN_STAT_MAX,
-  routePath,
-  WORKFLOW_LITE_ENDPOINTS,
-  type WorkflowLiteEndpoint,
+  type WorkflowEndpoint,
 } from '../shared/wire.ts'
 import { listHostDir, listSkills, readSkill, type SkillViewer } from './hostFs.ts'
 import { exportPack, type PackDeps, scanPack } from './pack/exporter.ts'
@@ -76,6 +54,7 @@ import {
   problemsToWarnings,
   type Repository,
 } from './store/repository.ts'
+import { checkUpdates, installCatalogPack } from './update/checker.ts'
 
 /** 路由需要的活依赖。 */
 export interface RpcDeps {
@@ -91,6 +70,8 @@ export interface RpcDeps {
   config: { port: () => SettingsPort | undefined; live: LiveValues }
   /** 导入导出：skill 装到哪（`~/.agents/skills`）、插件版本（写进清单）、文档级校验（导出成 skill 时用）。 */
   pack: { skillsRoot: string; plugin: string; validate?: DocumentValidator }
+  /** 自动检查更新开关；缺省视为开启。 */
+  update?: { enabled: () => boolean }
 }
 
 type RpcResult<T> = ConnectionRpcResult<T>
@@ -102,71 +83,16 @@ interface DomainError {
   detail?: Record<string, unknown>
 }
 
-/**
- * 注册全部画布路由。
- * @param ctx - **已绑定 `connection`** 的子上下文。
- * @param deps - 仓储与数据根。
- */
-export function registerWorkflowLiteRpc(ctx: Context, deps: RpcDeps): void {
-  for (const endpoint of WORKFLOW_LITE_ENDPOINTS) {
-    ctx.effect(() => {
-      const dispose = ctx.connection.fetch.register({
-        path: routePath(endpoint),
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: (request) => serve(deps, endpoint, request),
-      })
-      return () => {
-        void dispose()
-      }
-    }, `workflow-lite: ${endpoint} Fetch route`)
-  }
-}
-
-/** 解码信封 → 分派 → 按标准形状作答。畸形流量给裸 HTTP 状态。 */
-async function serve(
-  deps: RpcDeps,
-  endpoint: WorkflowLiteEndpoint,
-  request: Request,
-): Promise<Response> {
-  let body: unknown
-  try {
-    body = await request.json()
-  } catch {
-    return new Response('body is not JSON', { status: 400 })
-  }
-  const envelope = clientRequestSchema.safeParse(body)
-  if (!envelope.success) return new Response('invalid client-request envelope', { status: 400 })
-  const message = envelope.data
-  const expected = endpointName(endpoint)
-  if (message.method !== expected) {
-    return respond(
-      message.rpcId,
-      fail(
-        'bad-request',
-        `method ${JSON.stringify(message.method)} does not match endpoint ${JSON.stringify(expected)}`,
-      ),
-    )
-  }
-  let result: RpcResult<unknown>
-  try {
-    result = await dispatch(deps, endpoint, message.payload)
-  } catch (error) {
-    result = fail('internal', error instanceof Error ? error.message : String(error))
-  }
-  return respond(message.rpcId, result)
-}
-
-function respond(rpcId: string, result: RpcResult<unknown>): Response {
-  return Response.json({ type: 'server-response', rpcId: RpcId(rpcId), result })
-}
-
 function ok(value: unknown): RpcResult<unknown> {
   return { ok: true, value }
 }
 
 /** 失败结果——信封要求 `details` 在场，所以这里补齐。 */
-function fail(code: string, message: string, detail?: Record<string, unknown>): RpcResult<unknown> {
+export function fail(
+  code: string,
+  message: string,
+  detail?: Record<string, unknown>,
+): RpcResult<unknown> {
   return { ok: false, error: { code, message, details: detail ?? {} } }
 }
 
@@ -386,9 +312,9 @@ function packDeps(deps: RpcDeps): PackDeps {
 // 分派
 // ─────────────────────────────────────────────────────────────
 
-async function dispatch(
+export async function dispatch(
   deps: RpcDeps,
-  endpoint: WorkflowLiteEndpoint,
+  endpoint: WorkflowEndpoint,
   payload: unknown,
 ): Promise<RpcResult<unknown>> {
   switch (endpoint) {
@@ -681,10 +607,80 @@ async function dispatch(
       return ok(await storageAction(deps.runs, deps.dataDir(), action))
     }
 
+    case 'models/list':
+    case 'models/save':
+    case 'models/delete':
+    case 'models/account':
+    case 'models/login':
+    case 'models/status':
+    case 'models/catalog':
+    case 'models/balance':
+    case 'models/trace':
+    case 'models/stop': {
+      const models = deps.runs.models
+      if (!models) return fail('blocked', '此宿主未启用模型控制台。')
+      const store = models.store
+      const input = asRecord(payload)
+      const id = () => requireString(input, 'id')
+      switch (endpoint) {
+        case 'models/list':
+          return ok(await store.list())
+        case 'models/save': {
+          const api = requireString(input, 'api')
+          if (api !== 'chat' && api !== 'responses' && api !== 'anthropic' && api !== 'gemini')
+            throw new Error('接口无效。')
+          return ok(
+            await store.save({
+              id: optionalString(input, 'id'),
+              name: requireString(input, 'name'),
+              provider: requireString(input, 'provider'),
+              modelId: requireString(input, 'modelId'),
+              baseUrl: requireString(input, 'baseUrl'),
+              api,
+              accountId: optionalString(input, 'accountId'),
+              key: optionalString(input, 'key'),
+              accountName: optionalString(input, 'accountName'),
+            }),
+          )
+        }
+        case 'models/delete':
+          return ok(await store.remove(id()))
+        case 'models/account':
+          return ok(
+            await store.account(
+              id(),
+              requireString(input, 'action'),
+              optionalString(input, 'name'),
+            ),
+          )
+        case 'models/login':
+          return ok(await store.authorize(optionalString(input, 'id')))
+        case 'models/status':
+          return ok(store.login.status(requireString(input, 'attempt'), input.cancel === true))
+        case 'models/catalog':
+          return ok(await store.models(id()))
+        case 'models/balance':
+          return ok(await store.balance(id()))
+        case 'models/trace':
+          return ok(
+            await models.trace(
+              id(),
+              typeof input.index === 'number' ? input.index : undefined,
+              typeof input.since === 'number' ? input.since : undefined,
+            ),
+          )
+        case 'models/stop':
+          if (models.stop(id())) return ok({ stopped: true })
+          if (await models.busy(id())) return fail('blocked', '请在发起调用的桌面窗口中停止执行。')
+          return ok({ stopped: false })
+      }
+      break
+    }
+
     case 'run/start': {
       const input = asRecord(payload)
       const workflow = requireString(input, 'workflow')
-      const session = requireString(input, 'session')
+      const session = optionalString(input, 'session')
       const cwd = optionalString(input, 'cwd')
       const load = await deps.repository.load(workflow)
       if (!load.exists) return failFrom({ code: 'not_found', message: `图 ${workflow} 不存在` })
@@ -695,7 +691,12 @@ async function dispatch(
           detail: { problems: load.problems },
         })
       }
+      if (!session && !usesStepModels(load.document)) return fail('invalid_args', '缺少会话。')
+      if (typeof input.direct === 'boolean' && input.direct !== usesStepModels(load.document)) {
+        return fail('conflict', '模型绑定已变更，请重新加载工作流。')
+      }
       const outcome = await deps.runs.start({
+        onlyStep: optionalString(input, 'onlyStep'),
         workflow,
         document: load.document,
         problems: load.problems,
@@ -1127,6 +1128,40 @@ async function dispatch(
         ...readSkillBrowse(input),
         ...(src === undefined ? {} : { src }),
       })
+      if (!outcome.ok) return failFrom(outcome.error)
+      return ok(outcome.result)
+    }
+
+    case 'update/check': {
+      const input = asRecord(payload)
+      const force = input.force === true
+      const enabled = deps.update?.enabled() ?? true
+      const result = await checkUpdates(
+        {
+          dataDir: deps.dataDir(),
+          repository: deps.repository,
+          currentVersion: deps.pack.plugin,
+          enabled,
+        },
+        { force },
+      )
+      return ok(result)
+    }
+
+    case 'update/installPack': {
+      const input = asRecord(payload)
+      const name = requireString(input, 'name')
+      const overwriteSkills = input.overwriteSkills === true
+      const outcome = await installCatalogPack(
+        {
+          dataDir: deps.dataDir(),
+          repository: deps.repository,
+          packDeps: () => packDeps(deps),
+          currentVersion: deps.pack.plugin,
+          enabled: true,
+        },
+        { name, overwriteSkills },
+      )
       if (!outcome.ok) return failFrom(outcome.error)
       return ok(outcome.result)
     }

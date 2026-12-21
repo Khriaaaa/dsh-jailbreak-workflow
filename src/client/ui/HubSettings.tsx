@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「设置」页：最上面是外观（配色主题，点了就换），
+ * dsh-jailbreak-workflow — 工作流中心「设置」页：最上面是外观（配色主题，点了就换），
  * 下面是插件自己的几项设置，分「存储 / 画布 / 模型」三组。
  *
  * - 改在草稿上，底下浮出一条「有 N 处改动还没保存 · 放弃 · 保存」，点保存才写；
@@ -11,11 +11,13 @@
  * @module @minglink/dsh-jailbreak-workflow/client/ui/HubSettings
  */
 
+import { useState } from 'react'
 import { type PluginConfigKey, RESTART_CONFIG_KEYS } from '../../shared/wire.ts'
 import type { ConfigDraft, PluginConfigState } from '../app/usePluginConfig.ts'
 import { LABEL, usePluginConfig } from '../app/usePluginConfig.ts'
+import type { UpdatesState } from '../app/useUpdates.ts'
 import type { LocaleKey, T } from '../i18n.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import hub from './hub.module.css'
 import css from './hubSettings.module.css'
 import { Icon, type IconName } from './Icon.tsx'
@@ -31,6 +33,7 @@ const DESC: Record<PluginConfigKey, LocaleKey> = {
   saveDebounceMs: 'cfg.saveDebounceDesc',
   maxResultBytes: 'cfg.maxResultDesc',
   installSkill: 'cfg.skillDesc',
+  checkUpdates: 'cfg.checkUpdatesDesc',
 }
 
 const ICON: Record<PluginConfigKey, IconName> = {
@@ -39,17 +42,20 @@ const ICON: Record<PluginConfigKey, IconName> = {
   saveDebounceMs: 'clock',
   maxResultBytes: 'download',
   installSkill: 'bookmark',
+  checkUpdates: 'reload',
 }
 
 export function HubSettings(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
+  updates?: UpdatesState
   /** 保存成功：画布要用的上限、自动保存等待跟着换。 */
   onSaved(): void
 }): React.JSX.Element {
-  const { t } = props
+  const { t, updates } = props
   const state = usePluginConfig(props.rpc, t, props.onSaved)
   const { view, draft } = state
+  const [copiedCmd, setCopiedCmd] = useState(false)
 
   if (view === null || draft === null) {
     return (
@@ -127,6 +133,118 @@ export function HubSettings(props: {
               disabled={locked}
               data-testid="wl-cfg-installSkill"
               onClick={() => state.edit('installSkill', !draft.installSkill)}
+            >
+              <span className={ui.knob} />
+            </button>
+          </Row>
+        </Group>
+
+        <Group title={t('cfg.groupUpdates')}>
+          {updates !== undefined && (
+            <div className={cx(hub.item, css.item)} data-testid="wl-updates-card">
+              <span className={hub.itemIcon}>
+                <Icon name={updates.hasUpdates ? 'download' : 'check'} size={16} />
+              </span>
+              <div className={hub.itemText}>
+                <span className={hub.itemTitle}>
+                  {updates.data !== null
+                    ? t('upd.versionTitle').replace('{v}', updates.data.currentVersion)
+                    : t('cfg.groupUpdates')}
+                </span>
+                <span className={hub.itemDesc}>
+                  {updates.checking
+                    ? t('upd.checking')
+                    : updates.error !== null
+                      ? t('upd.offline').replace('{msg}', updates.error)
+                      : updates.data === null || updates.data.status === 'disabled'
+                        ? t('upd.disabled')
+                        : updates.data.plugin?.updateAvailable === true
+                          ? t('upd.pluginAvailable')
+                              .replace('{latest}', updates.data.plugin.latestVersion)
+                              .replace('{current}', updates.data.currentVersion)
+                          : updates.updatablePackCount > 0
+                            ? t('upd.packsAvailable').replace(
+                                '{n}',
+                                String(updates.updatablePackCount),
+                              )
+                            : updates.data.error !== undefined
+                              ? t('upd.offline').replace('{msg}', updates.data.error)
+                              : t('upd.upToDate')}
+                </span>
+                {updates.data?.plugin?.updateAvailable === true && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '6px',
+                      marginTop: '6px',
+                    }}
+                  >
+                    <a
+                      className={cx(ui.btn, ui.small, ui.primary)}
+                      href={updates.data.plugin.releaseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <Icon name="external" size={13} />
+                      {t('upd.releaseNotes')}
+                    </a>
+                    {updates.data.plugin.localZipUrl !== null && (
+                      <a
+                        className={cx(ui.btn, ui.small)}
+                        href={updates.data.plugin.localZipUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Icon name="download" size={13} />
+                        {t('upd.downloadZip')}
+                      </a>
+                    )}
+                    {updates.data.plugin.tarballUrl !== null && (
+                      <button
+                        type="button"
+                        className={cx(ui.btn, ui.small)}
+                        onClick={() => {
+                          const url = updates.data?.plugin?.tarballUrl
+                          if (!url) return
+                          const cmd = `pnpm add ${url}`
+                          void navigator.clipboard?.writeText(cmd).then(() => {
+                            setCopiedCmd(true)
+                            window.setTimeout(() => setCopiedCmd(false), 2500)
+                          })
+                        }}
+                      >
+                        <Icon name={copiedCmd ? 'check' : 'copy'} size={13} />
+                        {t(copiedCmd ? 'upd.copied' : 'upd.copyCmd')}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className={hub.itemEnd}>
+                <button
+                  type="button"
+                  className={cx(ui.btn, ui.small)}
+                  disabled={updates.checking}
+                  data-testid="wl-updates-check"
+                  onClick={() => void updates.check(true)}
+                >
+                  <Icon name="reload" size={13} />
+                  {t(updates.checking ? 'upd.checking' : 'upd.checkNow')}
+                </button>
+              </div>
+            </div>
+          )}
+          <Row {...field} name="checkUpdates">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draft.checkUpdates}
+              aria-label={t('cfg.checkUpdates')}
+              className={ui.switch}
+              disabled={locked}
+              data-testid="wl-cfg-checkUpdates"
+              onClick={() => state.edit('checkUpdates', !draft.checkUpdates)}
             >
               <span className={ui.knob} />
             </button>
@@ -303,6 +421,8 @@ function shown(
   switch (name) {
     case 'installSkill':
       return values.installSkill ? 'ON' : 'OFF'
+    case 'checkUpdates':
+      return values.checkUpdates ? 'ON' : 'OFF'
     case 'maxResultBytes':
       return `${Math.round(values.maxResultBytes / 1024)} ${t('cfg.kb')}`
     case 'saveDebounceMs':
@@ -318,7 +438,7 @@ function sameAsDefault(
   view: NonNullable<PluginConfigState['view']>,
 ): boolean {
   const value = draft[name]
-  if (name === 'installSkill') return value === view.defaults.installSkill
+  if (name === 'installSkill' || name === 'checkUpdates') return value === view.defaults[name]
   if (name === 'maxResultBytes')
     return value === String(Math.round(view.defaults.maxResultBytes / 1024))
   return String(value).trim() === String(view.defaults[name])

@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 「画布展示」：面板里一个开关加一行摘要，细项收在一张浮层里（{@link DisplayOptions}）。
+ * dsh-jailbreak-workflow — 「画布展示」：面板里一个开关加一行摘要，细项收在一张浮层里（{@link DisplayOptions}）。
  *
  * 开了之后资源卡在画布上变成一块展示区（见 Canvas 的展示卡与 ResourceDisplay）。
  * 面板里只留开关和「大 448×256 · 100% · 柔边镂空」这样一行，点「调整」浮出细项；画布上选中展示卡，

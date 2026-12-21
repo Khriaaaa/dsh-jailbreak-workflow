@@ -98,5 +98,5 @@ On the **Instances** page you can:
 
 - A step that has already run cannot be deleted; set it to **Skipped**.
 - If the state file is invalid, the canvas keeps the last valid view and says so; if it is deleted you see "State file missing".
-- State files are under `.workflow-lite/runs/<id>/` in the workspace.
+- State files are under `.jailbreak-workflow/runs/<id>/` in the workspace.
 - After an interruption, the model can continue from the recorded position.

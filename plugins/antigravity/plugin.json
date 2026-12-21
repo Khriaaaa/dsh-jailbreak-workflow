@@ -1,9 +1,9 @@
 {
   "name": "jailbreak-workflow",
   "displayName": "jailbreak-workflow",
-  "version": "0.11.0",
+  "version": "1.4.0",
   "logo": "assets/icon.webp",
-  "description": "Universal visual soft-workflow studio and multi-architecture LLM red-teaming workflow engine paired with Minglink/dsh-workflows (Sidecar Canvas + MCP Server + Skills).",
+  "description": "Visual workflows with step-specific model bindings, a local canvas and per-run progress, handoff history and usage metrics.",
   "author": {
     "name": "Minglink",
     "url": "https://github.com/Minglink"
@@ -11,7 +11,7 @@
   "repository": "https://github.com/Minglink/dsh-jailbreak-workflow",
   "suggestedPrompts": [
     "Open Workflow Studio and list my available workflows",
-    "Import a .wflite.zip workflow pack and inspect its graph",
+    "Import a .wf.zip workflow pack and inspect its graph",
     "Create a multi-step research workflow with pass/fail review loops"
   ]
 }

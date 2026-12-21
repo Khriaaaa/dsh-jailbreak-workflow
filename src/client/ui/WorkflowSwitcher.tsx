@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 顶栏左边的工作流名字与它的下拉：切换、改名、删除、新建。
+ * dsh-jailbreak-workflow — 顶栏左边的工作流名字与它的下拉：切换、改名、删除、新建。
  *
  * 改名和删除挂在列表的每一行上（见 {@link WorkflowRow}），哪张都能直接改，不用先切过去；
  * 底下只留跟「正开着的这张」有关的「从磁盘重新加载」和「新建」。
@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Runs } from '../app/useRuns.ts'
 import type { Workflow } from '../app/useWorkflow.ts'
 import type { T } from '../i18n.ts'
-import { claimRowKey, forgetRowKey, rowKey } from '../model/rowKeys.ts'
+import { claimRowKey, forgetRowKey, resolveRowKeys } from '../model/rowKeys.ts'
 import {
   currentFirst,
   filterRuns,
@@ -50,6 +50,9 @@ export interface WorkflowSwitcherProps {
   run?: { id: string; trigger(open: boolean): React.ReactNode }
 }
 
+/** 展开或搜索命中很多条目时按页增量渲染，避免单次在下拉里挂载上千行 DOM。 */
+const SWITCHER_PAGE = 80
+
 export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Element {
   const { t, wf } = props
   const { state, catalog } = wf
@@ -62,6 +65,8 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
   const [runsExpanded, setRunsExpanded] = useState(false)
   /** 工作流那一组展开到全部（默认只露最近 {@link WORKFLOWS_SHOWN} 个）。 */
   const [workflowsExpanded, setWorkflowsExpanded] = useState(false)
+  const [runsPage, setRunsPage] = useState(SWITCHER_PAGE)
+  const [wfPage, setWfPage] = useState(SWITCHER_PAGE)
   /** 顶栏上的名字正在改（只改正开着的这张）。 */
   const [renaming, setRenaming] = useState(false)
   /** 下拉里正在改名的那一行。 */
@@ -93,6 +98,8 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
     setQuery('')
     setRunsExpanded(false)
     setWorkflowsExpanded(false)
+    setRunsPage(SWITCHER_PAGE)
+    setWfPage(SWITCHER_PAGE)
     setEditing(null)
     setLingering(false)
   }
@@ -125,25 +132,36 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
     [props.runs.list, props.runs.current, needle, t],
   )
   const activeRun = props.run?.id ?? null
-  const { shown: shownRuns, hidden: hiddenRuns } = visibleRuns(matchedRuns, {
+  const { shown: allShownRuns, hidden: hiddenRuns } = visibleRuns(matchedRuns, {
     expanded: runsExpanded || searching,
     active: activeRun,
   })
+  const shownRuns =
+    allShownRuns.length <= runsPage
+      ? allShownRuns
+      : allShownRuns.filter((item, index) => index < runsPage || item.id === activeRun)
+  const moreRuns = Math.max(0, allShownRuns.length - shownRuns.length)
   /**
-   * 折叠靠的是 `key` 的稳定：改名过的行沿用旧键（{@link rowKey}），所以键必须按**整表**算一次，
+   * 折叠靠的是 `key` 的稳定：改名过的行沿用旧键（{@link resolveRowKeys}），所以键必须按**整表**线性算一次，
    * 再把可见的那几行挑出来。反过来（先切片再算键）会让「显示全部」一展开就被当成新挂载、
-   * 把整组依次浮出重放一遍。列表上百张时这里原本每行重建一次整表名字数组（O(n²)），算一次就够。
+   * 把整组依次浮出重放一遍。
    */
   const rowNames = filtered.map((entry) => entry.name)
+  const resolvedKeys = resolveRowKeys(rowKeys.current, rowNames)
   const keyed = filtered.map((entry, index) => ({
-    key: rowKey(rowKeys.current, rowNames, index),
+    key: resolvedKeys[index] ?? entry.name,
     name: entry.name,
     entry,
   }))
-  const { shown: shownWorkflows, hidden: hiddenWorkflows } = visibleWorkflows(keyed, {
+  const { shown: allShownWorkflows, hidden: hiddenWorkflows } = visibleWorkflows(keyed, {
     expanded: workflowsExpanded || searching,
     current,
   })
+  const shownWorkflows =
+    allShownWorkflows.length <= wfPage
+      ? allShownWorkflows
+      : allShownWorkflows.filter((item, index) => index < wfPage || item.name === current)
+  const moreWorkflows = Math.max(0, allShownWorkflows.length - shownWorkflows.length)
   /** 工作流多到要折叠；搜索时全部摊开，不折。 */
   const wfFoldable = !searching && keyed.length > WORKFLOWS_SHOWN + 1
   /** 实例多到要折叠；搜索时全部摊开，不折。 */
@@ -225,7 +243,11 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
           data-testid="wl-search"
           // biome-ignore lint/a11y/noAutofocus: 打开下拉就是为了找一张
           autoFocus
-          onChange={(event) => setQuery(event.currentTarget.value)}
+          onChange={(event) => {
+            setQuery(event.currentTarget.value)
+            setRunsPage(SWITCHER_PAGE)
+            setWfPage(SWITCHER_PAGE)
+          }}
         />
       </div>
       {/* 实例与工作流共用一个滚动区：直接子项是平铺的（选中底块、滑动、依次浮出都按直接子项算）。 */}
@@ -253,12 +275,29 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
               onBind={() => void props.runs.bind(item.id)}
             />
           ))}
+          {moreRuns > 0 && (
+            <button
+              type="button"
+              className={cx(ui.menuItem, css.more)}
+              data-testid="wl-run-more-page"
+              onClick={() => setRunsPage((n) => n + SWITCHER_PAGE)}
+            >
+              <span className={css.moreText}>
+                {t('hub.showMore')
+                  .replace('{n}', String(Math.min(SWITCHER_PAGE, moreRuns)))
+                  .replace('{left}', String(moreRuns))}
+              </span>
+            </button>
+          )}
           {foldable && (
             <RunsMore
               t={t}
               hidden={hiddenRuns}
               expanded={runsExpanded}
-              onToggle={() => setRunsExpanded(!runsExpanded)}
+              onToggle={() => {
+                setRunsExpanded(!runsExpanded)
+                setRunsPage(SWITCHER_PAGE)
+              }}
             />
           )}
           {grouped && filtered.length > 0 && (
@@ -312,12 +351,29 @@ export function WorkflowSwitcher(props: WorkflowSwitcherProps): React.JSX.Elemen
               }}
             />
           ))}
+          {moreWorkflows > 0 && (
+            <button
+              type="button"
+              className={cx(ui.menuItem, css.more)}
+              data-testid="wl-wf-more-page"
+              onClick={() => setWfPage((n) => n + SWITCHER_PAGE)}
+            >
+              <span className={css.moreText}>
+                {t('hub.showMore')
+                  .replace('{n}', String(Math.min(SWITCHER_PAGE, moreWorkflows)))
+                  .replace('{left}', String(moreWorkflows))}
+              </span>
+            </button>
+          )}
           {wfFoldable && (
             <RunsMore
               t={t}
               hidden={hiddenWorkflows}
               expanded={workflowsExpanded}
-              onToggle={() => setWorkflowsExpanded(!workflowsExpanded)}
+              onToggle={() => {
+                setWorkflowsExpanded(!workflowsExpanded)
+                setWfPage(SWITCHER_PAGE)
+              }}
               testId="wl-wf-more"
             />
           )}

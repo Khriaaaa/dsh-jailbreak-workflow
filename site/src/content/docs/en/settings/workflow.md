@@ -15,7 +15,7 @@ sidebar:
 | Reuse workers | Auto / Reuse / New | Auto | Whether the same step keeps its worker when it runs again |
 | Set a goal | On / Off | On | Makes this run the session goal, so unfinished work is picked up again |
 | Record run state | On / Off | Off | Creates an instance for every run; follow progress and edit state on the canvas |
-| Output root | Relative or absolute path | `.workflow-lite/runs/{instance}/out` | Where each step's output files go |
+| Output root | Relative or absolute path | `.jailbreak-workflow/runs/{instance}/out` | Where each step's output files go |
 
 ## Execution mode
 
@@ -46,7 +46,7 @@ Before running, the run is set as the session goal, so when the main agent stops
 
 ## Record run state
 
-When on, each compile creates an instance: it stores a snapshot of the workflow and creates a state file under `.workflow-lite/runs/` in the workspace. Only the main agent edits it during a run, and the plan gets an extra "Run state" section at the end. It takes effect on the next run. See [Instances and run state](/dsh-jailbreak-workflow/en/running/run/#instances-and-run-state).
+When on, each compile creates an instance: it stores a snapshot of the workflow and creates a state file under `.jailbreak-workflow/runs/` in the workspace. Only the main agent edits it during a run, and the plan gets an extra "Run state" section at the end. It takes effect on the next run. See [Instances and run state](/dsh-jailbreak-workflow/en/running/run/#instances-and-run-state).
 
 ## Output root
 

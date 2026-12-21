@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 唯一的模型可见工具 `workflow_lite`。
+ * dsh-jailbreak-workflow — 唯一的模型可见工具 `jailbreak_workflow`。
  *
  * **一个工具 + 一个 action 枚举**：枚举本身就是能力清单，模型看枚举就知道这张图能干什么，
  * 不必先记住一长串工具名再挑；也避开 DSH 内置的 `workflow` 工具（跑 JS 编排脚本）。
@@ -102,10 +102,10 @@ export interface ToolDeps {
 }
 
 export const DESCRIPTION = [
-  '管理轻量工作流的图文件：一张图 = 一个 JSON（React Flow 原生 nodes/edges/viewport），',
+  '管理破甲工作流的图文件：一张图 = 一个 JSON（React Flow 原生 nodes/edges/viewport），',
   '每个节点的提示词内联在 node.data.prompt 里。用 action 选动作：',
   'list 列出图与节点模板 / read 读图（不给 node 只回索引与 problems / warnings、绝不含正文；给 node 才回那一个节点的正文）/ ',
-  'compile 编译成派发计划：建一个工作流实例，各步骤的任务描述写进工作区的 .workflow-lite/runs/<实例>/tasks/，只在真要执行时用（模型据此自己组织执行）；full=true 是整卷预览，不建实例、不写文件。',
+  'compile 只在真要执行时用。绑定了模型的图会立即按步骤调用提供方并自动记录进度，不要在会话中重复执行。未绑定的图会建实例、编译成派发计划，各步骤的任务描述写进工作区的 .jailbreak-workflow/runs/<实例>/tasks/。full=true 是整卷预览，不建实例、不写文件、不调用模型。',
   '检查图有没有问题用 read 和 compile full=true，不要用不带 full 的 compile——每调一次就多一个实例 / ',
   'create 新建一张空图 / write_node 新建或覆盖一个节点 / set_label 改显示名（id 不可改）/ ',
   'delete_node 删节点（连带删边）/ connect、disconnect 增删边 / rename_workflow、delete_workflow 改名删图 / ',
@@ -225,7 +225,7 @@ function inputEntries(document: WorkflowDocument, nodes = nodeIndex(document)): 
 }
 
 /** `compile` 的 answers（[{ id, value | values }]）→ 输入 id → 回答。形状不对就回一句给模型看的错。 */
-function answersOf(args: WorkflowLiteArgs): Record<string, InputAnswer> | string | undefined {
+function answersOf(args: WorkflowToolArgs): Record<string, InputAnswer> | string | undefined {
   if (args.answers === undefined) return undefined
   if (!Array.isArray(args.answers)) return 'answers 要写成 [{ id, value }]（多选用 values）'
   const answers: Record<string, InputAnswer> = {}
@@ -663,7 +663,7 @@ async function saveNodeAsTemplate(
  * @returns 注销器。
  */
 /** 工具的参数面（与下方注册处的 `parameters` 同构；抽成具名接口好让单测直接构造）。 */
-export interface WorkflowLiteArgs {
+export interface WorkflowToolArgs {
   action: Action
   workflow?: string
   node?: string
@@ -749,7 +749,7 @@ export interface NodePatchArgs {
 }
 
 /** 把 `state` 的参数整理成服务的入参；状态值不认识就回一句给模型看的错。 */
-function statePatchOf(args: WorkflowLiteArgs): StatePatch | string {
+function statePatchOf(args: WorkflowToolArgs): StatePatch | string {
   const patch: StatePatch = {}
   if (args.status !== undefined) {
     const status = RUN_STATUSES.find((candidate) => candidate === args.status)
@@ -800,7 +800,7 @@ function statePatchOf(args: WorkflowLiteArgs): StatePatch | string {
  * connect 的交接参数 → 仓储的入参：`undefined` = 不动，`null` = 回到缺省（交执行结果、不附说明），
  * `false` = 只管先后，对象 = 交执行结果并附说明。
  */
-function handoffOf(args: WorkflowLiteArgs): Handoff | false | null | undefined {
+function handoffOf(args: WorkflowToolArgs): Handoff | false | null | undefined {
   if (args.handoff === 'none') return false
   if (args.handoff_note !== undefined) return { note: args.handoff_note }
   if (args.handoff === 'result') return null
@@ -821,9 +821,9 @@ export interface ToolExecView {
  * @param deps - 仓储与两个活配置。
  * @returns 处理一个调用并回规范 JSON 值（失败也是返回值，不抛）。
  */
-export function createWorkflowLiteHandler(
+export function createWorkflowToolHandler(
   deps: ToolDeps,
-): (args: WorkflowLiteArgs, exec?: ToolExecView) => Promise<JsonValue> {
+): (args: WorkflowToolArgs, exec?: ToolExecView) => Promise<JsonValue> {
   return async (args, exec) => {
     const action = args.action as Action
     const repository = deps.repository

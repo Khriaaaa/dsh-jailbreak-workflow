@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 实例视图里点开资源的一项：文件夹、网址、自定义文字各自的详情框。
+ * dsh-jailbreak-workflow — 实例视图里点开资源的一项：文件夹、网址、自定义文字各自的详情框。
  *
  * 文件用 {@link FileViewer}（能读正文），Skill 用 {@link SkillPreview}（读 SKILL.md），都不在这里。
  * 三个框都是 {@link DocViewer} 的小号：标题行同样有复制、用其他程序打开（文件夹）、关闭，

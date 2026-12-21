@@ -6,7 +6,7 @@
  * 改说明、读取、更新、改路径）→ 整理布局 → 预览计划 → 改名 → 删除。
  * 每一步都读回 `graph/load` 确认真的落了盘，而不是只看界面。
  *
- * 前置：测试实例在跑（`dsh --profile workflow-lite-dev --port 3190`），headless Chrome 开着
+ * 前置：测试实例在跑（`dsh --profile jailbreak-workflow-dev --port 3190`），headless Chrome 开着
  * DevTools 端口；环境变量同 `tests/e2e-canvas.mjs`（`DSH_WEB_TOKEN` 等）。
  *
  * usage: DSH_WEB_TOKEN=<token> node tests/cdp-ui.mjs
@@ -195,7 +195,7 @@ async function run(session) {
   }
   const { data } = await dragItemTo(session, { itemTestId: 'wl-lib-preset-scan', to: center })
   check(
-    data.items.some((item) => item.mimeType === 'application/x-workflow-lite-step'),
+    data.items.some((item) => item.mimeType === 'application/x-jailbreak-workflow-step'),
     '拖出来的数据里应有自家 MIME',
   )
   await waitFor(session, `document.querySelector('.react-flow__node[data-id="scan"]') !== null`)

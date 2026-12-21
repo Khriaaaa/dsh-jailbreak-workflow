@@ -48,7 +48,7 @@ Each item can carry its own note telling the executor how to use it; for a file 
 
 | Variable | Replaced with |
 |---|---|
-| `{workflow}` | The workflow's own folder (by default `~/.dsh/workflow-lite/assets/<workflow name>/`); the same copy in whichever workspace it runs, and exported along with the workflow. |
+| `{workflow}` | The workflow's own folder (by default `~/.dsh/jailbreak-workflow/assets/<workflow name>/`); the same copy in whichever workspace it runs, and exported along with the workflow. |
 | `{instance}` | The instance number of this run; used in the **Output root**, so each run's output goes to its own place. |
 
 ## Notes

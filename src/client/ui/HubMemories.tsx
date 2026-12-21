@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「记忆」页：左边记忆库里的每一条，右边选中那条的名称、描述、在用的工作流和版本。
+ * dsh-jailbreak-workflow — 工作流中心「记忆」页：左边记忆库里的每一条，右边选中那条的名称、描述、在用的工作流和版本。
  *
  * 和「工作流」页同一个两栏样子。记忆在编辑页里加（给步骤开记忆、加工作流记忆时选已有的或新建），
  * 这一页管已有的：改名称和描述、看文件、存版本 / 切版本、删掉。
@@ -17,7 +17,7 @@ import type { T } from '../i18n.ts'
 import { formatBytes } from '../model/fileKind.ts'
 import { matchesWords, searchWords } from '../model/search.ts'
 import { shortTime } from '../model/time.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 import { useConfirm } from './Confirm.tsx'
 import { HubSearch } from './HubSearch.tsx'
 import hub from './hub.module.css'
@@ -34,7 +34,7 @@ import { MemoryVersionList } from './VersionList.tsx'
 
 export function HubMemories(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   store: MemoryStore
   desktop: Desktop | undefined
   /** 点「在用的工作流」里的一张：打开它（对话框跟着关）。 */
@@ -254,7 +254,7 @@ function deleteText(t: T, entry: MemoryEntry): string {
 
 function MemoryDetail(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   store: MemoryStore
   desktop: Desktop | undefined
   entry: MemoryEntry

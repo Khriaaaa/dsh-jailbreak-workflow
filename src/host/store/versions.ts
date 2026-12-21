@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流版本的文件形状：`versions/<图名>/<序号>.json`。
+ * dsh-jailbreak-workflow — 工作流版本的文件形状：`versions/<图名>/<序号>.json`。
  *
  * 一个版本一个文件，文件里是元信息加整张图：
  *
@@ -14,15 +14,16 @@
  */
 
 import type { Dirent } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { normalizeDocument, writeDocument } from '../../shared/model.ts'
 import type { WorkflowDocument } from '../../shared/types.ts'
 import { readFileText } from './atomic.ts'
+import { IO_CONCURRENCY, isStatStable, mapLimit, sha256Text } from './concurrency.ts'
 import { isAbsentError, versionFile, versionsDir } from './paths.ts'
 
 const FORMAT = 1
 const FILE_NAME = /^([1-9]\d{0,8})\.json$/i
-const MAX_VERSION_CACHE = 512
+const MAX_VERSION_CACHE = 4096
 
 /** 读出来的一个版本；文件坏了 `document` 是 `null`。 */
 export interface StoredVersion {
@@ -33,8 +34,20 @@ export interface StoredVersion {
   document: WorkflowDocument | null
 }
 
-const versionCache = new Map<string, { text: string; version: StoredVersion }>()
+interface CachedVersion {
+  mtimeMs: number
+  size: number
+  hash: string
+  version: StoredVersion
+}
+
+const versionCache = new Map<string, CachedVersion>()
 const contentKeyCache = new WeakMap<WorkflowDocument, string>()
+
+/** 本进程写 / 删版本文件后立刻作废该文件的缓存。 */
+export function dropVersionCache(file: string): void {
+  versionCache.delete(file)
+}
 
 /** 版本文件的规范写法。 */
 export function versionText(version: StoredVersion & { document: WorkflowDocument }): string {
@@ -72,16 +85,40 @@ export function parseVersion(text: string, n: number): StoredVersion {
   }
 }
 
-function readCachedVersion(file: string, text: string, n: number): StoredVersion {
+async function readCachedVersionFile(file: string, n: number): Promise<StoredVersion | null> {
+  const info = await stat(file).catch(() => null)
+  if (info === null || !info.isFile()) {
+    versionCache.delete(file)
+    return null
+  }
   const cached = versionCache.get(file)
-  if (cached !== undefined && cached.text === text && cached.version.n === n) {
+  if (
+    cached !== undefined &&
+    cached.version.n === n &&
+    cached.mtimeMs === info.mtimeMs &&
+    cached.size === info.size &&
+    isStatStable(info.mtimeMs)
+  ) {
+    versionCache.delete(file)
+    versionCache.set(file, cached)
+    return cached.version
+  }
+  const text = await readFileText(file)
+  if (text === null) {
+    versionCache.delete(file)
+    return null
+  }
+  const hash = sha256Text(text)
+  if (cached !== undefined && cached.version.n === n && cached.hash === hash) {
+    cached.mtimeMs = info.mtimeMs
+    cached.size = info.size
     versionCache.delete(file)
     versionCache.set(file, cached)
     return cached.version
   }
   const version = parseVersion(text, n)
   versionCache.delete(file)
-  versionCache.set(file, { text, version })
+  versionCache.set(file, { mtimeMs: info.mtimeMs, size: info.size, hash, version })
   while (versionCache.size > MAX_VERSION_CACHE) {
     const oldest = versionCache.keys().next()
     if (oldest.done) break
@@ -104,12 +141,8 @@ export async function readVersions(dataDir: string, name: string): Promise<Store
     const match = entry.isFile() ? FILE_NAME.exec(entry.name) : null
     if (match !== null) numbers.push(Number(match[1]))
   }
-  const loaded = await Promise.all(
-    numbers.map(async (n) => {
-      const file = versionFile(dataDir, name, n)
-      const text = await readFileText(file)
-      return text === null ? null : readCachedVersion(file, text, n)
-    }),
+  const loaded = await mapLimit(numbers, IO_CONCURRENCY, (n) =>
+    readCachedVersionFile(versionFile(dataDir, name, n), n),
   )
   return loaded
     .filter((version): version is StoredVersion => version !== null)

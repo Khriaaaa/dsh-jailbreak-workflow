@@ -16,7 +16,7 @@ let repository: Repository
 
 beforeEach(async () => {
   // 每个用例一个独立临时目录——绝不碰真实的 ~/.dsh。
-  dataDir = await mkdtemp(join(tmpdir(), 'workflow-lite-plan-'))
+  dataDir = await mkdtemp(join(tmpdir(), 'jailbreak-workflow-plan-'))
   repository = createRepository({
     dataDir,
     validate: (document, workflow) =>
@@ -65,7 +65,7 @@ async function seedGolden(): Promise<void> {
 describe('compileWorkflow —— 端到端：图 → 计划 + 物化', () => {
   it('对着实例编译：出计划，任务描述写进实例目录的 tasks/（提示词原文 + 这一步的资源）', async () => {
     await seedGolden()
-    const dir = join(dataDir, 'ws', '.workflow-lite', 'runs', '20261002-143012-a3f9')
+    const dir = join(dataDir, 'ws', '.jailbreak-workflow', 'runs', '20261002-143012-a3f9')
     const outcome = await compileWorkflow(
       repository,
       dataDir,
@@ -102,7 +102,7 @@ describe('compileWorkflow —— 端到端：图 → 计划 + 物化', () => {
     expect(payloadPaths['auth-review']).toBe(join(dir, 'tasks', 'auth-review.md'))
     expect(plan).toContain(payloadPaths['auth-review'] ?? '')
     // 没配产出根目录：默认落在实例自己的 out 下。
-    expect(plan).toContain('`.workflow-lite/runs/20261002-143012-a3f9/out`')
+    expect(plan).toContain('`.jailbreak-workflow/runs/20261002-143012-a3f9/out`')
 
     const written = await readFile(join(dir, 'tasks', 'auth-review.md'), 'utf8')
     // 开头是步骤名与它在图里的位置，接着是提示词原文。
@@ -111,10 +111,12 @@ describe('compileWorkflow —— 端到端：图 → 计划 + 物化', () => {
     )
     // 末尾附上这一步读写的资源（路径按实例拼好）与判定行要求，执行者不必等编排者转述。
     expect(written).toContain('\n## 这一步的资源\n')
-    expect(written).toContain('`.workflow-lite/runs/20261002-143012-a3f9/out/')
+    expect(written).toContain('`.jailbreak-workflow/runs/20261002-143012-a3f9/out/')
     expect(written).toContain('\n## 回复\n回复的最后一行写')
-    // 工作区的 .workflow-lite 不进版本库。
-    expect(await readFile(join(dataDir, 'ws', '.workflow-lite', '.gitignore'), 'utf8')).toBe('*\n')
+    // 工作区的 .jailbreak-workflow 不进版本库。
+    expect(await readFile(join(dataDir, 'ws', '.jailbreak-workflow', '.gitignore'), 'utf8')).toBe(
+      '*\n',
+    )
 
     // 警告与提示走同一条通道（这张图上 auth-review 有入边但 fix-auth 显式 false ⇒ 不该有 missing_output）。
     expect(warnings.some((warning) => warning.nodes?.includes('auth-review') === true)).toBe(false)
@@ -134,7 +136,7 @@ describe('compileWorkflow —— 端到端：图 → 计划 + 物化', () => {
     if (!outcome.ok) return
     const { plan, payloadPaths } = outcome.result
     expect(payloadPaths.scan).toBe(
-      join(dataDir, 'ws', '.workflow-lite', 'runs', '{instance}', 'tasks', 'scan.md'),
+      join(dataDir, 'ws', '.jailbreak-workflow', 'runs', '{instance}', 'tasks', 'scan.md'),
     )
     expect(plan).toContain('- **工作流实例**：`{instance}`')
     expect(plan).toContain('## 运行状态')
@@ -297,5 +299,33 @@ describe('compileWorkflow 与校验层的接线', () => {
     expect(analysis.batches[0]?.nodes).toEqual(['scan'])
     expect(analysis.batches[1]?.nodes).toEqual(['auth-review'])
     expect(analysis.backEdges.has('fix-auth->auth-review')).toBe(true)
+  })
+
+  it('只读预览 LRU 缓存：同入参逐字节一致、不泄漏调用方修改，且图改动后立即失效', async () => {
+    await seedGolden()
+    const first = await compileWorkflow(repository, dataDir, 'code-review', { full: true })
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    const originalPlan = first.result.plan
+    first.result.warnings.push({
+      level: 'hint',
+      code: 'stray_entry',
+      message: 'mutated',
+    })
+    first.result.payloadPaths.mutated = '/tmp/mutated'
+
+    const second = await compileWorkflow(repository, dataDir, 'code-review', { full: true })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.result.plan).toBe(originalPlan)
+    expect(second.result.warnings.some((w) => w.message === 'mutated')).toBe(false)
+    expect(second.result.payloadPaths.mutated).toBeUndefined()
+
+    expect((await repository.configure('code-review', { runState: true })).ok).toBe(true)
+    const third = await compileWorkflow(repository, dataDir, 'code-review', { full: true })
+    expect(third.ok).toBe(true)
+    if (!third.ok) return
+    expect(third.result.planId).not.toBe(first.result.planId)
+    expect(third.result.plan).toContain('运行状态')
   })
 })

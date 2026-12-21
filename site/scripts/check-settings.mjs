@@ -18,6 +18,7 @@ const LABEL_KEY = {
   saveDebounceMs: 'cfg.saveDebounce',
   maxResultBytes: 'cfg.maxResult',
   installSkill: 'cfg.skill',
+  checkUpdates: 'cfg.checkUpdates',
 }
 
 const PAGE = '../src/content/docs/settings/plugin.md'

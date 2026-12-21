@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 数据目录的路径构造与「什么算一个图文件」的扫描判据。
+ * dsh-jailbreak-workflow — 数据目录的路径构造与「什么算一个图文件」的扫描判据。
  *
  * 目录与布局，三件要紧的事：
  * - **同名目录也算被占用**（`create` / `save_as_template` 加序号、`rename_workflow` 拒绝）；

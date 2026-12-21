@@ -14,14 +14,15 @@ import {
 import type { PluginConfigValues } from '../../src/shared/wire.ts'
 
 const DEFAULTS: PluginConfigValues = {
-  dataDir: '/home/u/.dsh/workflow-lite',
+  dataDir: '/home/u/.dsh/jailbreak-workflow',
   maxNodes: 400,
   saveDebounceMs: 400,
   maxResultBytes: 262_144,
   installSkill: true,
+  checkUpdates: true,
 }
 
-/** 一个最小的设置服务：一行 `workflow-lite`，`user` 层就是改过的那几项。 */
+/** 一个最小的设置服务：一行 `jailbreak-workflow`，`user` 层就是改过的那几项。 */
 function fakePort(
   options: { ns?: string; writable?: boolean; user?: Record<string, unknown> } = {},
 ) {
@@ -33,10 +34,10 @@ function fakePort(
     describe: (): SettingsRow[] => [
       { ns: 'llm-deepseek', revision: 9, value: { apiKey: 'x' } },
       {
-        ns: options.ns ?? 'workflow-lite',
+        ns: options.ns ?? 'jailbreak-workflow',
         revision,
-        value: { ...DEFAULTS, routePrefix: '/workflow-lite', ...user },
-        base: { ...DEFAULTS, routePrefix: '/workflow-lite' },
+        value: { ...DEFAULTS, routePrefix: '/jailbreak-workflow', ...user },
+        base: { ...DEFAULTS, routePrefix: '/jailbreak-workflow' },
         user,
       },
     ],
@@ -94,7 +95,7 @@ describe('写设置', () => {
     expect(outcome.ok).toBe(true)
     expect(calls).toEqual([
       {
-        ns: 'workflow-lite',
+        ns: 'jailbreak-workflow',
         expected: 3,
         ops: [
           { op: 'unset', path: ['saveDebounceMs'] },
@@ -122,6 +123,7 @@ describe('写设置', () => {
     [{ maxResultBytes: 100 }],
     [{ dataDir: '   ' }],
     [{ installSkill: 'yes' }],
+    [{ checkUpdates: 'yes' }],
     [{ routePrefix: '/x' }],
   ])('坏值 %j 在写之前就挡下', async (set) => {
     const { port, calls } = fakePort()

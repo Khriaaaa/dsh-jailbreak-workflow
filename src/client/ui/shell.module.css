@@ -1,8 +1,8 @@
 /**
- * dsh-workflow-lite — 视图外壳：设计令牌 + 整体版式。
+ * dsh-jailbreak-workflow — 视图外壳：设计令牌 + 整体版式。
  *
  * 版式是**画布优先**：画布铺满整个视图，其余一切（顶栏、步骤库、属性面板、缩放）都是
- * 浮在画布上的圆角面板。没选中东西时右边什么都没有——界面上只留当下用得着的。
+ * 浮在画布上的圆角面板。模型控制台常驻右侧，属性面板共用这一栏。
  *
  * 配色自带，亮色、暗色各四套主题（model/themes.ts），工作流中心「设置」页里挑；
  * 用 `light-dark()` 跟随宿主设在 `<html>` 上的 `color-scheme` 在亮、暗两套之间切。
@@ -245,6 +245,7 @@
 
   --wl-gap: 12px;
   --wl-top: 60px;
+  --wl-console-h: clamp(158px, 35%, 340px);
   --wl-library-w: 216px;
   /* 与 WorkflowView 里的 `inspectorWidth()` 同一个式子。 */
   --wl-inspector-w: clamp(300px, 30cqw, 360px);
@@ -463,9 +464,10 @@
  * 选的是宿主的 data 属性（给外部的稳定钩子），不是会在版本间变的哈希类名。
  */
 :global(
-  [data-conversation-content]:has([data-workflow-lite-view]) [data-conversation-region="composer"]
+  [data-conversation-content]:has([data-jailbreak-workflow-view])
+    [data-conversation-region="composer"]
 ),
-:global([data-conversation-content]:has([data-workflow-lite-view]) [data-width-handle]) {
+:global([data-conversation-content]:has([data-jailbreak-workflow-view]) [data-width-handle]) {
   display: none;
 }
 
@@ -537,7 +539,7 @@
 
 .inspector {
   position: absolute;
-  top: var(--wl-top);
+  top: calc(var(--wl-top) + var(--wl-console-h) + var(--wl-gap));
   right: var(--wl-gap);
   bottom: var(--wl-gap);
   z-index: 5;
@@ -1098,7 +1100,7 @@
     right: 8px;
     left: 8px;
     width: auto;
-    height: min(62%, 460px);
+    height: min(52%, 460px, calc(100% - var(--wl-top) - var(--wl-console-h) - 24px));
     animation-name: sheetIn;
   }
 
@@ -1129,6 +1131,10 @@
 }
 
 /* 藏着的时候界面还在换到最终的样子（比如模板换成实例、步骤库收起）：直接到位，别在淡入时露出半截动画。 */
+.root:has([data-testid="wl-model-console"][data-collapsed="true"]) {
+  --wl-console-h: 42px;
+}
+
 .root[data-booting="true"] *,
 .root[data-booting="true"] *::before,
 .root[data-booting="true"] *::after {

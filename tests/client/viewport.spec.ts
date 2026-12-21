@@ -23,8 +23,8 @@ describe('视口记在浏览器里', () => {
   })
 
   it('记坏了、存储不可用都当没记过', () => {
-    store.set('workflow-lite.viewport.bad', '{"x":1,"y":"2","zoom":1}')
-    store.set('workflow-lite.viewport.junk', 'not json')
+    store.set('jailbreak-workflow.viewport.bad', '{"x":1,"y":"2","zoom":1}')
+    store.set('jailbreak-workflow.viewport.junk', 'not json')
     expect(recallViewport('bad')).toBeNull()
     expect(recallViewport('junk')).toBeNull()
     vi.stubGlobal('window', {

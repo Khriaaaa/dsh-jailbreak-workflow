@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 导入导出的暂存区：`<dataDir>/.pack/<token>/`。
+ * dsh-jailbreak-workflow — 导入导出的暂存区：`<dataDir>/.pack/<token>/`。
  *
  * zip 在前后端之间分块传（{@link PACK_CHUNK_BYTES} 一块，base64），不赌宿主对单条消息的上限：
  * - 导出：主机把 zip 写成 `out.zip`，前端按偏移一块块取（{@link readChunk}）；

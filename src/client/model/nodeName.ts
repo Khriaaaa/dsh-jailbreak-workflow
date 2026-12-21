@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 节点怎么称呼：提示条里点名用，复制出来的副本起名用。纯函数，不碰界面。
+ * dsh-jailbreak-workflow — 节点怎么称呼：提示条里点名用，复制出来的副本起名用。纯函数，不碰界面。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/model/nodeName
  */

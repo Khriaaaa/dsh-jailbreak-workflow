@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 画布的 typed RPC 调用器。
+ * dsh-jailbreak-workflow — 画布的 typed RPC 调用器。
  *
  * 走共享 Connection 的 `/api` 通道（与 host 侧 one-route-per-endpoint 对齐）。
  *
@@ -11,7 +11,7 @@
  */
 
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection'
-import { rpcTarget, type WorkflowLiteEndpoint, type WorkflowLiteRpcMap } from '../shared/wire.ts'
+import { rpcTarget, type WorkflowEndpoint, type WorkflowRpcMap } from '../shared/wire.ts'
 
 /** 我们真正需要的那一小块 Connection 面。 */
 export interface RpcCarrier {
@@ -26,11 +26,11 @@ export interface RpcCarrier {
 }
 
 /** 画布需要的调用面。 */
-export interface WorkflowLiteRpc {
-  call<K extends WorkflowLiteEndpoint>(
+export interface WorkflowRpc {
+  call<K extends WorkflowEndpoint>(
     endpoint: K,
-    args: WorkflowLiteRpcMap[K]['args'],
-  ): Promise<WorkflowLiteRpcMap[K]['result']>
+    args: WorkflowRpcMap[K]['args'],
+  ): Promise<WorkflowRpcMap[K]['result']>
 }
 
 /**
@@ -40,15 +40,15 @@ export interface WorkflowLiteRpc {
  */
 export function requireRpcCarrier(service: unknown): RpcCarrier {
   if (typeof service !== 'object' || service === null) {
-    throw new Error('workflow-lite: connection service is unavailable')
+    throw new Error('jailbreak-workflow: connection service is unavailable')
   }
   const rpc = (service as { rpc?: unknown }).rpc
   if (typeof rpc !== 'object' || rpc === null) {
-    throw new Error('workflow-lite: connection service has no rpc face')
+    throw new Error('jailbreak-workflow: connection service has no rpc face')
   }
   const call = (rpc as { call?: unknown }).call
   if (typeof call !== 'function') {
-    throw new Error('workflow-lite: connection rpc face has no call()')
+    throw new Error('jailbreak-workflow: connection rpc face has no call()')
   }
   const invoke = call as (
     this: unknown,
@@ -63,14 +63,14 @@ export function requireRpcCarrier(service: unknown): RpcCarrier {
 }
 
 /** 端点失败——带 host 给的 `code` 与结构化 `details`（`conflict` 的冲突清单就在里面）。 */
-export class WorkflowLiteRpcError extends Error {
+export class WorkflowRpcError extends Error {
   /** host 的失败码（`not_found` / `invalid_args` / `blocked` / `conflict` / `io_error`）。 */
   readonly code: string
   readonly details: ReadonlyMap<string, unknown>
 
   constructor(code: string, message: string, details: unknown) {
     super(message)
-    this.name = 'WorkflowLiteRpcError'
+    this.name = 'WorkflowRpcError'
     this.code = code
     this.details = new Map(
       details !== null && typeof details === 'object' ? Object.entries(details) : [],
@@ -80,7 +80,7 @@ export class WorkflowLiteRpcError extends Error {
 
 /** 错误的失败码；不是端点失败就给 `undefined`。 */
 export function errorCode(error: unknown): string | undefined {
-  return error instanceof WorkflowLiteRpcError ? error.code : undefined
+  return error instanceof WorkflowRpcError ? error.code : undefined
 }
 
 /** 错误的人话说明。 */
@@ -89,26 +89,24 @@ export function errorMessage(error: unknown): string {
 }
 
 /** 建一个调用器。 */
-export function createWorkflowLiteRpc(carrier: RpcCarrier): WorkflowLiteRpc {
+export function createWorkflowRpc(carrier: RpcCarrier): WorkflowRpc {
   return {
-    async call<K extends WorkflowLiteEndpoint>(
+    async call<K extends WorkflowEndpoint>(
       endpoint: K,
-      args: WorkflowLiteRpcMap[K]['args'],
-    ): Promise<WorkflowLiteRpcMap[K]['result']> {
+      args: WorkflowRpcMap[K]['args'],
+    ): Promise<WorkflowRpcMap[K]['result']> {
       const { channel, endpoint: method } = rpcTarget(endpoint)
       const result = await carrier.rpc.call(channel, method, args)
       if (!result.ok) {
-        throw new WorkflowLiteRpcError(
-          result.error.code,
-          result.error.message,
-          result.error.details,
-        )
+        throw new WorkflowRpcError(result.error.code, result.error.message, result.error.details)
       }
       // 形状由 host 保证；这里只挡"不是对象"这一种坏信封，不重复做逐字段校验。
+      if (result.value === null && endpoint === 'models/trace')
+        return result.value as WorkflowRpcMap[K]['result']
       if (result.value === null || typeof result.value !== 'object') {
-        throw new Error('workflow_lite rpc: malformed payload')
+        throw new Error('jailbreak_workflow rpc: malformed payload')
       }
-      return result.value as WorkflowLiteRpcMap[K]['result']
+      return result.value as WorkflowRpcMap[K]['result']
     },
   }
 }

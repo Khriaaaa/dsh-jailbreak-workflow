@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 选了哪套配色主题：亮色一套、暗色一套，记在浏览器里。
+ * dsh-jailbreak-workflow — 选了哪套配色主题：亮色一套、暗色一套，记在浏览器里。
  *
  * 只是看起来的样子，不改工作流、也不用存进 profile：和视口、步骤库开关一样记在 localStorage。
  * 同一个页面里几处一起订阅（视图根节点、设置页），换了马上都跟着变；别的标签页改了也跟着变。
@@ -23,7 +23,7 @@ export interface ThemeChoice {
   dark: DarkThemeId
 }
 
-const KEY = 'workflow-lite.theme'
+const KEY = 'jailbreak-workflow.theme'
 const DEFAULT: ThemeChoice = { light: DEFAULT_LIGHT, dark: DEFAULT_DARK }
 
 let current: ThemeChoice | null = null

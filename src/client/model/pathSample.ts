@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 沿一条 SVG 路径等距取点（纯计算，不碰 DOM）。
+ * dsh-jailbreak-workflow — 沿一条 SVG 路径等距取点（纯计算，不碰 DOM）。
  *
  * 光带（FlowStreaks）每次线变了都要沿线重新取点；拖卡片时线每帧都在变。以前是把路径塞进一个
  * 隐形的 `<path>` 再调 `getTotalLength` / `getPointAtLength`，每次都要浏览器重新解析、量一遍，

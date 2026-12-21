@@ -1,8 +1,8 @@
 /**
- * dsh-workflow-lite — 按需 skill `workflow-run-state`：运行状态的字段、`state` 动作的用法与维护规矩。
+ * dsh-jailbreak-workflow — 按需 skill `workflow-run-state`：运行状态的字段、`state` 动作的用法与维护规矩。
  *
  * 计划末尾的「运行状态」段只放执行时离不开的几条；字段全表、例子、恢复步骤、常见错误都在这里，
- * 模型拿不准时才读（目录里只常驻一句摘要）。状态由插件写——模型经 `workflow_lite` 的 `state`
+ * 模型拿不准时才读（目录里只常驻一句摘要）。状态由插件写——模型经 `jailbreak_workflow` 的 `state`
  * 动作改，插件补时间、轮次、流水并当场校验，所以这里不教怎么手写 YAML。
  *
  * @module @minglink/dsh-jailbreak-workflow/host/runs/skill
@@ -15,18 +15,18 @@ import type {} from '@deepseek-ai/dsh-skill'
 export const RUN_STATE_SKILL = 'workflow-run-state'
 
 const DESCRIPTION =
-  'workflow-lite 工作流实例的运行状态：用 workflow_lite 的 state 动作记进度，字段含义、什么时候记、中断后怎么接着跑。'
+  '破甲工作流实例的运行状态：用 jailbreak_workflow 的 state 动作记进度，字段含义、什么时候记、中断后怎么接着跑。'
 
 const WHEN_TO_USE =
   '执行一个开了「记录运行状态」的工作流（计划末尾有「运行状态」段）、要记进度或恢复、state 报错看不懂、或收到「用户修改了运行状态 / 图」的通知时。'
 
-const CONTENT = `# 工作流运行状态（workflow-lite）
+const CONTENT = `# 工作流运行状态（jailbreak-workflow）
 
-每次执行一个工作流都是一个**工作流实例**：插件拍一份图的快照，在工作区建好实例目录 \`.workflow-lite/runs/<实例 id>/\`（\`tasks/\` 是各步骤的任务描述，\`out/\` 是默认的产出目录）。开了「记录运行状态」的工作流还带一份运行状态，计划末尾有「运行状态」段。执行期间由你记进度，用户在画布上实时看着，也可能在画布上改。
+每次执行一个工作流都是一个**工作流实例**：插件拍一份图的快照，在工作区建好实例目录 \`.jailbreak-workflow/runs/<实例 id>/\`（\`tasks/\` 是各步骤的任务描述，\`out/\` 是默认的产出目录）。开了「记录运行状态」的工作流还带一份运行状态，计划末尾有「运行状态」段。执行期间由你记进度，用户在画布上实时看着，也可能在画布上改。
 
 ## 怎么记：\`state\` 动作
 
-**只用 \`workflow_lite\` 的 \`state\` 动作，不要直接编辑状态文件。** 插件替你做三件事：
+**只用 \`jailbreak_workflow\` 的 \`state\` 动作，不要直接编辑状态文件。** 插件替你做三件事：
 
 - 改步骤状态时补上 \`round\`（重新 running 算新的一轮）、\`startedAt\` / \`finishedAt\`；
 - 每处状态变化往流水 \`log\` 追加一条，更新 \`updatedAt\`；
@@ -91,7 +91,7 @@ summary、verdict、error、by 写空串 = 清掉；outputs 给空列表 = 清�
 
 \`\`\`json
 {"action": "state", "instance": "20261002-143012-a3f9", "nodes": [
-  {"id": "review", "status": "done", "verdict": "fail", "summary": "2 处缺少过期校验。", "outputs": [".workflow-lite/runs/20261002-143012-a3f9/out/review.md"]},
+  {"id": "review", "status": "done", "verdict": "fail", "summary": "2 处缺少过期校验。", "outputs": [".jailbreak-workflow/runs/20261002-143012-a3f9/out/review.md"]},
   {"id": "fix", "status": "running"}
 ]}
 \`\`\`
@@ -111,7 +111,7 @@ summary、verdict、error、by 写空串 = 清掉；outputs 给空列表 = 清�
 
 ## 中断后接着跑
 
-1. 调用 \`workflow_lite\` 的 \`resume\`（不给 instance 就是本会话当前的实例）：它重建计划、给出进度摘要 \`progress\`：
+1. 调用 \`jailbreak_workflow\` 的 \`resume\`（不给 instance 就是本会话当前的实例）：它重建计划、给出进度摘要 \`progress\`：
    - \`last\`：最后执行的步骤（做完了、下游还没接上的；带轮次、判定）；
    - \`next\`：接下来该做的步骤，每项 \`{ node, round, reason, from, loop }\`——\`reason\` 是 \`interrupted\`（停在 running，被打断）/ \`flow\`（上游交过来；\`loop\` 表示循环回到这一步）/ \`start\`（入口还没开始）/ \`reset\`（被改回 pending）/ \`pinned\`（用户指定）；
    - \`hint\`：上面两项的一句话说明。
@@ -126,11 +126,11 @@ summary、verdict、error、by 写空串 = 清掉；outputs 给空列表 = 清�
 
 ## 用户改了图
 
-用户也能在画布上改这次执行的图：改提示词、加删步骤、改连线与条件、改资源。保存后你会收到「用户修改了 … 的图」的通知，列出改了什么。收到后先调用 \`workflow_lite\` 的 \`resume\`（instance 同一个）拿最新的计划，按新计划接着做：做完的步骤不用重做（除非状态被改回 pending），新加的步骤（状态是 pending）按计划的顺序补上，删掉的不再做。各步骤的任务描述文件已经换成新的。执行过的步骤用户删不掉，只能改成 skipped。
+用户也能在画布上改这次执行的图：改提示词、加删步骤、改连线与条件、改资源。保存后你会收到「用户修改了 … 的图」的通知，列出改了什么。收到后先调用 \`jailbreak_workflow\` 的 \`resume\`（instance 同一个）拿最新的计划，按新计划接着做：做完的步骤不用重做（除非状态被改回 pending），新加的步骤（状态是 pending）按计划的顺序补上，删掉的不再做。各步骤的任务描述文件已经换成新的。执行过的步骤用户删不掉，只能改成 skipped。
 
 ## 不要做的事
 
-- 直接编辑 \`.workflow-lite/runs/\` 下的状态文件；
+- 直接编辑 \`.jailbreak-workflow/runs/\` 下的状态文件；
 - 让子代理、队员调用 state；
 - 在 summary 里贴大段原文。
 `

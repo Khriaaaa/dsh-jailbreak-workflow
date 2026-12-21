@@ -17,6 +17,7 @@ const SAVED: PluginConfigValues = {
   saveDebounceMs: 400,
   maxResultBytes: 262_144,
   installSkill: true,
+  checkUpdates: true,
 }
 
 describe('设置草稿', () => {
@@ -27,6 +28,7 @@ describe('设置草稿', () => {
       saveDebounceMs: '400',
       maxResultBytes: '256',
       installSkill: true,
+      checkUpdates: true,
     })
   })
 
@@ -50,12 +52,14 @@ describe('设置草稿', () => {
         saveDebounceMs: '1.5',
         maxResultBytes: '0',
         installSkill: false,
+        checkUpdates: false,
       },
       SAVED,
       t,
     )
     expect(values.dataDir).toBe('D:/flows')
     expect(values.installSkill).toBe(false)
+    expect(values.checkUpdates).toBe(false)
     expect(errors).toEqual({
       maxNodes: zh['cfg.required'],
       saveDebounceMs: zh['cfg.int'],

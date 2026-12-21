@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 自动布局。
+ * dsh-jailbreak-workflow — 自动布局。
  *
  * 整图重排交给 ELK（`elkjs` 的 layered 算法）：分层、同层排序（减少交叉）、算坐标都是它做的。
  * 我们只把自己的版式语法喂给它：

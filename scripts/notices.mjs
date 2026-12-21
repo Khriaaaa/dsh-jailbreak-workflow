@@ -57,6 +57,8 @@ function inlinedPackages() {
   let map
   try {
     map = JSON.parse(readFileSync(BUNDLE_MAP, 'utf8'))
+    const desktop = JSON.parse(readFileSync(join(ROOT, 'lib/canvas.js.map'), 'utf8'))
+    map.sources = [...map.sources, ...desktop.sources]
   } catch {
     throw new Error(
       `读不到 ${relative(ROOT, BUNDLE_MAP)}——先跑 \`pnpm run build\`。` +
@@ -167,7 +169,7 @@ export function renderNotices() {
 
   const notices = `# Third-Party Notices
 
-本插件发布的浏览器侧产物 \`lib/client.js\` 里**内联**了下列第三方代码。
+本插件发布的浏览器侧产物 \`lib/client.js\` 和 \`lib/canvas.js\` 里**内联**了下列第三方代码。
 
 Node 侧（\`lib/index.mjs\`）不内联：\`dependencies\` 里的 \`pathe\`、\`yaml\` 与 \`@deepseek-ai/*\`
 都以外部 import 的形式保留，由消费者自己的依赖树解析，它们的许可证随各自的上游包分发。

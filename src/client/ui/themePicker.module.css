@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 「设置」页的外观（`ThemePicker.tsx`）：亮、暗两行，每行四张主题小卡。
+ * dsh-jailbreak-workflow — 「设置」页的外观（`ThemePicker.tsx`）：亮、暗两行，每行四张主题小卡。
  *
  * 小卡里的颜色全是那套主题自己的（内联样式），外框、文字、选中环用当前界面的颜色。
  */

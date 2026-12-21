@@ -1,7 +1,7 @@
 /**
- * dsh-workflow-lite — 工作流包（导入导出）的格式与线格式。
+ * dsh-jailbreak-workflow — 工作流包（导入导出）的格式与线格式。
  *
- * 一个包 = 一个 zip（`<图名>.wflite.zip`），里面一层同名目录：
+ * 一个包 = 一个 zip（`<图名>.wf.zip`），里面一层同名目录：
  *
  * ```
  * <图名>/
@@ -26,10 +26,10 @@ import { MEMORY_TYPES, type MemoryType, type ResourceKind } from './types.ts'
 /** 包格式的版本号（和插件版本分开算）。读到比它新的直接拒绝，叫用户先升级插件。 */
 export const PACK_FORMAT = 1
 
-export const PACK_KIND = 'dsh-workflow-lite.workflow'
+export const PACK_KIND = 'dsh-jailbreak-workflow.workflow'
 
 /** 包文件的后缀。 */
-export const PACK_SUFFIX = '.wflite.zip'
+export const PACK_SUFFIX = '.wf.zip'
 
 /** 一个包里所有文件解压后的总大小上限。 */
 export const PACK_MAX_BYTES = 200 * 1024 * 1024
@@ -139,7 +139,9 @@ const EXTERNAL_WHY = new Set(['not-packed', 'missing', 'builtin', 'relative', 'r
 export function readManifest(raw: unknown): ManifestRead {
   const bad = (what: string): ManifestRead => ({ ok: false, message: `清单不对：${what}` })
   if (!isRecord(raw)) return bad('不是一个对象')
-  if (raw.kind !== PACK_KIND) return { ok: false, message: '这不是 workflow-lite 的工作流包' }
+  if (typeof raw.kind !== 'string' || raw.kind !== PACK_KIND) {
+    return { ok: false, message: '这不是有效的工作流包' }
+  }
   const format = raw.format
   if (typeof format !== 'number' || !Number.isInteger(format) || format < 1) {
     return bad('format')

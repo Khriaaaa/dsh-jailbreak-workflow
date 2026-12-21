@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 编译时把任务描述写进实例目录（`tasks/` 的规矩）。
+ * dsh-jailbreak-workflow — 编译时把任务描述写进实例目录（`tasks/` 的规矩）。
  *
  * 路径 = `<实例目录>/tasks/<步骤 id>.md`。三条硬规矩：
  * 1. **一次成功编译先清空 `tasks/`、再写**——不做增量、不做局部改写；

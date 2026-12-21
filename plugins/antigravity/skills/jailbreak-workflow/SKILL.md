@@ -1,22 +1,12 @@
 ---
 name: jailbreak-workflow
-description: Visual soft-workflow studio and .wflite.zip orchestration engine for LLM safety research, multi-architecture red-teaming, and general multi-step agent pipelines.
+description: Create, inspect, import and run visual workflows in the local workspace.
 ---
 
-# jailbreak-workflow
+# Visual workflows
 
-Use this skill whenever the user asks to design, inspect, import, compile, or execute a `.wflite.zip` visual workflow (including packs from `Minglink/dsh-workflows` such as `破甲制作 v3`, `破甲炼化 v2`, and `pojia-fullflow v1`).
-
-## Core MCP Tools
-
-1. **`workflow_studio`** — Opens the interactive Workflow Studio inside Antigravity's Side Pane (`aux_pane`) / Sidebar (`global`) and provides a live local Web Canvas URL. Call this whenever viewing or editing a workflow so the user sees live visual updates.
-2. **`workflow_lite`** — Full 17-action workflow graph engine (`list`, `read`, `create`, `write_node`, `write_resource`, `connect`, `disconnect`, `configure`, `compile`, `runs`, `resume`, `state`, etc.).
-3. **`workflow_import_pack`** — Imports any `.wflite.zip` pack from disk into the shared `~/.dsh/workflow-lite` store and installs bundled Skills into `~/.agents/skills`.
-4. **`workflow_export_skill`** — Compiles a workflow version into a portable `SKILL.md` directory in `~/.agents/skills/<skillName>`.
-5. **`workflow_sync_skills`** — Installs the built-in `workflow-authoring`, `workflow-run-state`, and `workflow-board` skills into `~/.agents/skills/`.
-
-## Recommended Workflow Loop
-
-1. Call `workflow_lite(action="list")` and `workflow_studio()` to inspect existing workflows.
-2. To run a workflow, call `workflow_lite(action="compile", workflow="<name>")` (or `full: true` for a read-only preview).
-3. Follow the compiled dispatch plan step by step, updating live canvas progress via `workflow_lite(action="state", instance="<id>", nodes=[...])`.
+- Open the product canvas with `workflow_canvas`. Pass `workflow` when the name is known. The side pane preview is available through `workflow_studio`.
+- Use `jailbreak_workflow` to list, edit and validate graphs. Use `compile` with `full: true` for a read-only preview.
+- When the user requests execution, compile without the preview flag. A fully bound workflow runs directly through the configured models. Query `workflow_trace` with the returned instance ID and avoid duplicating those calls. A workflow with no bindings returns a plan for the host to follow.
+- The library starts empty. Import local packs with `workflow_import_pack` or create a workflow. Export versions with `workflow_export_skill`.
+- `workflow_check_updates` checks the plugin version and any configured workflow catalog.

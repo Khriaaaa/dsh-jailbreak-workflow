@@ -1,5 +1,5 @@
 /**
- * 画布通道的端到端验收（**走真实的 `/api/workflow-lite/*` 路由**，不直接调函数）。
+ * 画布通道的端到端验收（**走真实的 `/api/jailbreak-workflow/*` 路由**，不直接调函数）。
  *
  * 覆盖：列图（含 `limits`）→ 新建 → 读 → 整图保存（写前哈希比对 + 字段级合并）→
  * 重新读回 → 编译派发计划（载荷路径指向实例目录的 `tasks/`，预览不写盘）→ 整卷版 →
@@ -8,7 +8,7 @@
  * **清理放在 `finally`**：中途断言失败也要把备图删掉，否则失败一次就在用户的数据目录里
  * 留一张 `e2e-*` 的垃圾图（这是真发生过的）。
  *
- * 前置：测试实例在跑（`dsh --profile workflow-lite-dev --port 3190`），并设好
+ * 前置：测试实例在跑（`dsh --profile jailbreak-workflow-dev --port 3190`），并设好
  * `DSH_WEB_TOKEN` / 可选 `DSH_BASE` / 可选 `DSH_WORKFLOW_DATA_DIR`（给了才查物化与模板）。
  *
  * usage: DSH_WEB_TOKEN=<token> node tests/e2e-canvas.mjs

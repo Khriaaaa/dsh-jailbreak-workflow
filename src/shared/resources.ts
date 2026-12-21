@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 资源节点与交接：图上"传了什么"的唯一解释。
+ * dsh-jailbreak-workflow — 资源节点与交接：图上"传了什么"的唯一解释。
  *
  * 两种东西在步骤之间传，性质不同，所以分开表达：
  * - **资源**是独立的东西，不依赖某一次运行——画成**资源节点**，一个资源里可以放好几项（文件、文件夹、
@@ -74,8 +74,10 @@ export function edgeKind(nodes: ReadonlyMap<string, WorkflowNode>, edge: Workflo
 }
 
 /** 只留步骤 → 步骤的线（执行次序、环、批次只看它们）。 */
-export function flowEdges(document: WorkflowDocument): WorkflowEdge[] {
-  const nodes = nodeIndex(document)
+export function flowEdges(
+  document: WorkflowDocument,
+  nodes: ReadonlyMap<string, WorkflowNode> = nodeIndex(document),
+): WorkflowEdge[] {
   return document.edges.filter((edge) => edgeKind(nodes, edge) === 'flow')
 }
 
@@ -115,12 +117,18 @@ export function isShared(info: ResourceInfo): boolean {
 }
 
 /** 资源节点 id（规范大小写）→ 写它、读它的步骤。 */
-export function resourceGraph(document: WorkflowDocument): Map<string, ResourceInfo> {
-  const nodes = nodeIndex(document)
+export function resourceGraph(
+  document: WorkflowDocument,
+  nodes: ReadonlyMap<string, WorkflowNode> = nodeIndex(document),
+): Map<string, ResourceInfo> {
   const graph = new Map<string, ResourceInfo>()
+  const writerSets = new Map<string, Set<string>>()
+  const readerSets = new Map<string, Set<string>>()
   for (const node of document.nodes) {
     if (isResource(node) && !graph.has(node.id)) {
       graph.set(node.id, { resource: node, writers: [], readers: [] })
+      writerSets.set(node.id, new Set())
+      readerSets.set(node.id, new Set())
     }
   }
   for (const edge of document.edges) {
@@ -129,20 +137,30 @@ export function resourceGraph(document: WorkflowDocument): Map<string, ResourceI
       const resource = nodes.get(idKey(edge.target))
       const step = nodes.get(idKey(edge.source))
       const info = resource === undefined ? undefined : graph.get(resource.id)
-      if (info === undefined || step === undefined) continue
-      if (info.writers.some((writer) => writer.id === step.id)) continue
+      const seen = resource === undefined ? undefined : writerSets.get(resource.id)
+      if (info === undefined || seen === undefined || step === undefined || seen.has(step.id)) {
+        continue
+      }
+      seen.add(step.id)
       info.writers.push({ id: step.id, update: edge.data?.update === true })
     } else if (kind === 'read') {
       const resource = nodes.get(idKey(edge.source))
       const step = nodes.get(idKey(edge.target))
       const info = resource === undefined ? undefined : graph.get(resource.id)
-      if (info === undefined || step === undefined || info.readers.includes(step.id)) continue
+      const seen = resource === undefined ? undefined : readerSets.get(resource.id)
+      if (info === undefined || seen === undefined || step === undefined || seen.has(step.id)) {
+        continue
+      }
+      seen.add(step.id)
       info.readers.push(step.id)
     }
   }
   // 在原文件上更新本来就要先读：同一个步骤既写又读，只记成写。
-  for (const info of graph.values()) {
-    info.readers = info.readers.filter((id) => !info.writers.some((writer) => writer.id === id))
+  for (const [id, info] of graph) {
+    const writers = writerSets.get(id)
+    if (writers !== undefined && writers.size > 0 && info.readers.length > 0) {
+      info.readers = info.readers.filter((reader) => !writers.has(reader))
+    }
   }
   return graph
 }

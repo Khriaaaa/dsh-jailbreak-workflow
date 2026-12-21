@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 路径变量：路径里 `{…}` 的写法。
+ * dsh-jailbreak-workflow — 路径变量：路径里 `{…}` 的写法。
  *
  * | 变量 | 写在哪 | 换成什么 |
  * |---|---|---|
@@ -104,7 +104,7 @@ export function bindMemoryPath(path: string, dir: string): string {
 
 // ── {instance}：实例 id ────────────────────────────────────────────
 
-/** 实例 id 的变量：可以出现在路径里任意位置（`.workflow-lite/runs/{instance}/out`）。 */
+/** 实例 id 的变量：可以出现在路径里任意位置（`.jailbreak-workflow/runs/{instance}/out`）。 */
 export const INSTANCE_VAR = '{instance}'
 
 /** 这段文字里有没有用到 {@link INSTANCE_VAR}。 */

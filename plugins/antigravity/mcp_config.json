@@ -2,7 +2,11 @@
   "mcpServers": {
     "jailbreak-workflow": {
       "command": "npx",
-      "args": ["-y", "@minglink/dsh-jailbreak-workflow", "mcp"]
+      "args": [
+        "-y",
+        "https://github.com/Minglink/dsh-jailbreak-workflow/releases/download/v1.4.0/minglink-dsh-jailbreak-workflow-1.4.0.tgz",
+        "mcp"
+      ]
     }
   }
 }

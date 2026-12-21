@@ -1,11 +1,13 @@
 ---
 title: FAQ
-description: Common questions about installing, running and settings.
+description: Questions about running and settings; install, uninstall and rollback live on the Install page.
 ---
 
-## I do not see the Workflows tab after installing
+Install failures, a missing tab, and uninstall/rollback are all in the failure table on the [Install](/dsh-jailbreak-workflow/en/start/install/) page — this page keeps the rest.
 
-Make sure DeepSeek Harness is 0.2.x and restart it; for the web version, run `dsh web` again and refresh the page.
+## The canvas breaks or the tab disappears after upgrading
+
+Most likely the version no longer matches the host (the plugin supports DSH 0.2.x only). Check what is installed with `dsh plugin --profile "$env:DSH_PROFILE" list`, then roll back using the [Install](/dsh-jailbreak-workflow/en/start/install/) page.
 
 ## The workflow is big and the model cannot read it
 
@@ -21,7 +23,11 @@ Data is not migrated automatically. Change the **Data folder** back to the origi
 
 ## The step limit is exceeded and the workflow cannot run
 
-The default limit is 400 steps. Split the workflow, or raise **Max steps per workflow** in [Plugin settings](/dsh-jailbreak-workflow/en/settings/plugin/).
+The default limit is 2,500 nodes. Split the workflow, or raise **Max steps per workflow** in [Plugin settings](/dsh-jailbreak-workflow/en/settings/plugin/).
+
+## A run stopped half way
+
+Read the last turn's output and the run-state record: decide whether the model was interrupted or a check failed; with `iteration_state.md` present, use its round cap to choose between retrying and converging.
 
 ## A changed plugin setting did not take effect
 

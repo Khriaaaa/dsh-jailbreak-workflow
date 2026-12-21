@@ -1064,7 +1064,7 @@ try {
   )
   // 任务描述：步骤名标题、位置一行，然后是提示词原文；分隔线后面附「回复」（判定行要求）。
   const reviewTask = await readFile(
-    join(WORKSPACE, '.workflow-lite', 'runs', instance, 'tasks', 'review.md'),
+    join(WORKSPACE, '.jailbreak-workflow', 'runs', instance, 'tasks', 'review.md'),
     'utf8',
   )
   check(
@@ -1462,8 +1462,8 @@ try {
 
   // 15) 资源：步骤详情列出它写的文件；点进去右栏只放缩略（生成没有 · 大小 · 时间、用到它的步骤），
   // 查看在详情框里：文件读正文（带生成要求），文件夹列内容，网址、自定义文字显示全文。
-  // 没配产出根目录：产出落在这个实例自己的 .workflow-lite/runs/<实例>/out 下。
-  const out = join(WORKSPACE, '.workflow-lite', 'runs', instance, 'out')
+  // 没配产出根目录：产出落在这个实例自己的 .jailbreak-workflow/runs/<实例>/out 下。
+  const out = join(WORKSPACE, '.jailbreak-workflow', 'runs', instance, 'out')
   await mkdir(out, { recursive: true })
   // 正文里引用旁边 media/ 下的图（表格里也有）：查看框按文档所在目录读回来；不存在的只留替代文字。
   await mkdir(join(out, 'media'), { recursive: true })
@@ -1546,7 +1546,7 @@ try {
   check(
     (await session.evaluate(
       `document.querySelector('[data-testid="wl-file-viewer"] code').textContent`,
-    )) === `.workflow-lite/runs/${instance}/out/notes.md`,
+    )) === `.jailbreak-workflow/runs/${instance}/out/notes.md`,
     '查看框的路径应是实例自己的 out 目录',
   )
   await waitFor(

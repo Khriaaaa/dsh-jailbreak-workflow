@@ -141,7 +141,7 @@ async function run(session) {
   check((await session.evaluate(rootVar('--wl-d-canvas'))) === '#171310', '暗色变量应换成暖夜')
   check(await session.evaluate(gone('wl-cfg-bar')), '换主题不该出保存条')
   check(
-    (await session.evaluate(`localStorage.getItem('workflow-lite.theme')`)) ===
+    (await session.evaluate(`localStorage.getItem('jailbreak-workflow.theme')`)) ===
       JSON.stringify({ light: 'mist', dark: 'umber' }),
     '选择应记在浏览器里',
   )
@@ -158,7 +158,7 @@ async function run(session) {
   await waitFor(session, exists('wl-theme'))
   await session.evaluate(`document.querySelector('${option('white')}').click()`)
   await session.evaluate(`document.querySelector('${option('slate')}').click()`)
-  await waitFor(session, `localStorage.getItem('workflow-lite.theme') === null`)
+  await waitFor(session, `localStorage.getItem('jailbreak-workflow.theme') === null`)
   pass('外观：换主题马上生效、记在浏览器里，换回默认不留记录')
 
   check(session.errors.length === 0, `页面不该有报错：${JSON.stringify(session.errors)}`)

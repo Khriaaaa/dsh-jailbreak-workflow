@@ -2,27 +2,30 @@
  * Universal Host-Agnostic Workflow Runtime.
  *
  * Powers DeepSeek Harness, Google Antigravity, Claude Code, OpenAI Codex, Grok,
- * and any MCP-compatible AI agent using the exact same `.wflite.zip`, JSON graph,
+ * and any MCP-compatible AI agent using the exact same `.wf.zip` (and legacy `.jbwf.zip`), JSON graph,
  * `state.yaml`, and `~/.agents/skills` infrastructure — with zero `@deepseek-ai/*`
  * runtime dependencies.
  *
  * @module @minglink/dsh-jailbreak-workflow/universal/runtime
  */
 
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { getAuthoringSkillSpec } from '../host/authoringSkill.ts'
 import { getBoardSkillSpec } from '../host/boardSkill.ts'
+import { ModelStore, modelHome } from '../host/models/catalog.ts'
+import { ModelExecutor } from '../host/models/executor.ts'
 import type { PackDeps } from '../host/pack/exporter.ts'
 import { applyPack, inspectPack } from '../host/pack/importer.ts'
 import { exportSkill } from '../host/pack/skillExporter.ts'
 import { discard, IN_ZIP, newStage } from '../host/pack/staging.ts'
 import { RunService } from '../host/runs/service.ts'
 import { getRunStateSkillSpec } from '../host/runs/skill.ts'
+import { migrateLegacyDataDir } from '../host/store/migrate.ts'
 import { memoryMetaFile } from '../host/store/paths.ts'
 import {
   createRepository,
@@ -31,28 +34,34 @@ import {
   reportProblems,
 } from '../host/store/repository.ts'
 import {
-  createWorkflowLiteHandler,
+  createWorkflowToolHandler,
   type JsonValue,
-  type WorkflowLiteArgs,
+  type WorkflowToolArgs,
 } from '../host/tool/handler.ts'
+import { checkUpdates, installCatalogPack } from '../host/update/checker.ts'
 import { pluginVersion } from '../host/version.ts'
 import type { PackApplyResponse, PackMemoryAction, PackSkillAction } from '../shared/pack.ts'
 import type { SkillExportResponse } from '../shared/skillPack.ts'
 import type { WorkflowDocument } from '../shared/types.ts'
+import type {
+  UpdateCheckResult,
+  UpdateInstallPackRequest,
+  UpdateInstallPackResponse,
+} from '../shared/update.ts'
 import { validateDocument } from '../shared/validate.ts'
 
 export interface UniversalRuntimeOptions {
-  /** Data root shared with DeepSeek Harness by default: `~/.dsh/workflow-lite`. */
+  /** Data root shared with DeepSeek Harness by default: `~/.dsh/jailbreak-workflow`. */
   dataDir?: string
-  /** Workspace root used when compiling runs (`.workflow-lite/runs/<id>`). */
+  /** Workspace root used when compiling runs (`.jailbreak-workflow/runs/<id>`). */
   workspaceDir?: string
   /** Shared cross-agent skills root (`~/.agents/skills`). */
   skillsRoot?: string
-  /** Max nodes per workflow (default 400). */
+  /** Max nodes per workflow (default 2500). */
   maxNodes?: number
   /** Max tool response bytes (default 262144). */
   maxResultBytes?: number
-  /** Logical session ID for universal MCP clients (default `'universal'`). */
+  /** Logical session ID for universal MCP clients (isolated per runtime unless explicitly shared). */
   sessionId?: string
 }
 
@@ -109,15 +118,21 @@ export interface UniversalRuntime {
   readonly repository: Repository
   readonly runs: RunService
   readonly events: EventEmitter
+  readonly maxNodes: number
+  readonly maxResultBytes: number
   ensureReady(): Promise<void>
   seedBundledPresets(options?: { force?: boolean }): Promise<SeedPresetsResult>
   callTool(
-    args: WorkflowLiteArgs,
+    args: WorkflowToolArgs,
     override?: { cwd?: string; sessionId?: string },
   ): Promise<JsonValue>
   importPackFile(zipPath: string, options?: ImportPackOptions): Promise<Outcome<PackApplyResponse>>
   exportWorkflowSkill(options: ExportSkillOptions): Promise<Outcome<SkillExportResponse>>
   syncBuiltInSkills(): Promise<SyncedSkillEntry[]>
+  checkUpdates(options?: { force?: boolean }): Promise<UpdateCheckResult>
+  installOfficialPack(
+    request: UpdateInstallPackRequest,
+  ): Promise<Outcome<UpdateInstallPackResponse>>
 }
 
 const MUTATING_ACTIONS = new Set([
@@ -137,37 +152,29 @@ const MUTATING_ACTIONS = new Set([
 ])
 
 export function defaultDataDir(): string {
-  const env = process.env.WORKFLOW_LITE_DATA_DIR?.trim()
+  const env = process.env.JAILBREAK_WORKFLOW_DATA_DIR?.trim()
   if (env) return resolve(env)
-  return join(homedir(), '.dsh', 'workflow-lite')
+  return join(homedir(), '.dsh', 'jailbreak-workflow')
 }
 
 export function defaultSkillsRoot(): string {
-  const env = process.env.WORKFLOW_LITE_SKILLS_DIR?.trim()
+  const env = process.env.JAILBREAK_WORKFLOW_SKILLS_DIR?.trim()
   if (env) return resolve(env)
   return join(homedir(), '.agents', 'skills')
 }
 
+/** @deprecated No presets are bundled. Retained for older desktop integrations. */
 export function bundledPresetsDir(): string | null {
-  const here = dirname(fileURLToPath(import.meta.url))
-  const candidates = [resolve(here, '..', 'presets'), resolve(here, '..', '..', 'presets')]
-  for (const dir of candidates) {
-    if (existsSync(dir)) return dir
-  }
   return null
 }
-
-const BUNDLED_PRESETS = [
-  { id: 'pojia-craft-v3', file: '破甲制作.wflite.zip', name: '破甲制作' },
-] as const
 
 export function createUniversalRuntime(options: UniversalRuntimeOptions = {}): UniversalRuntime {
   const dataDir = resolve(options.dataDir ?? defaultDataDir())
   const workspaceDir = resolve(options.workspaceDir ?? process.cwd())
   const skillsRoot = resolve(options.skillsRoot ?? defaultSkillsRoot())
-  const maxNodes = options.maxNodes ?? 400
+  const maxNodes = options.maxNodes ?? 2500
   const maxResultBytes = options.maxResultBytes ?? 262_144
-  const sessionId = options.sessionId ?? 'universal'
+  const sessionId = options.sessionId ?? `desktop-${randomUUID()}`
   const events = new EventEmitter()
 
   const validate = (document: WorkflowDocument, workflow: string) =>
@@ -181,11 +188,12 @@ export function createUniversalRuntime(options: UniversalRuntimeOptions = {}): U
 
   const repository = createRepository({ dataDir, validate })
   const runs = new RunService({
+    models: new ModelExecutor(new ModelStore(modelHome(dataDir)), dataDir),
     dataDir: () => dataDir,
     validate,
   })
 
-  const handler = createWorkflowLiteHandler({
+  const handler = createWorkflowToolHandler({
     repository,
     dataDir: () => dataDir,
     maxResultBytes: () => maxResultBytes,
@@ -209,75 +217,23 @@ export function createUniversalRuntime(options: UniversalRuntimeOptions = {}): U
     workspaceDir,
     skillsRoot,
     sessionId,
+    maxNodes,
+    maxResultBytes,
     repository,
     runs,
     events,
 
     async ensureReady(): Promise<void> {
+      if (process.env.VITEST === undefined) {
+        await migrateLegacyDataDir(dataDir).catch(() => {})
+      }
       await repository.ensureLayout()
     },
 
-    async seedBundledPresets(seedOpts = {}): Promise<SeedPresetsResult> {
-      await repository.ensureLayout()
-      const presetsDir = bundledPresetsDir()
-      const seeded: string[] = []
-      const skipped: string[] = []
-      if (presetsDir === null) return { seeded, skipped }
-
-      const markerFile = join(dataDir, '.seeded-presets.json')
-      let recorded = new Set<string>()
-      if (!seedOpts.force && existsSync(markerFile)) {
-        try {
-          const raw = JSON.parse(await readFile(markerFile, 'utf8')) as { ids?: string[] }
-          if (Array.isArray(raw.ids)) recorded = new Set(raw.ids)
-        } catch {
-          recorded = new Set()
-        }
-      }
-
-      const existing = new Set((await repository.list()).workflows.map((w) => w.name.toLowerCase()))
-      let dirty = false
-
-      for (const preset of BUNDLED_PRESETS) {
-        const zipPath = join(presetsDir, preset.file)
-        if (!existsSync(zipPath)) {
-          skipped.push(preset.name)
-          continue
-        }
-        if (
-          !seedOpts.force &&
-          (recorded.has(preset.id) || existing.has(preset.name.toLowerCase()))
-        ) {
-          if (!recorded.has(preset.id)) {
-            recorded.add(preset.id)
-            dirty = true
-          }
-          skipped.push(preset.name)
-          continue
-        }
-        const imported = await runtime.importPackFile(zipPath, {
-          name: preset.name,
-          mode: existing.has(preset.name.toLowerCase()) ? 'merge' : 'new',
-          skillConflict: 'skip',
-        })
-        if (imported.ok) {
-          seeded.push(imported.result.name)
-          recorded.add(preset.id)
-          dirty = true
-        } else {
-          skipped.push(preset.name)
-        }
-      }
-
-      if (dirty) {
-        await mkdir(dataDir, { recursive: true })
-        await writeFile(
-          markerFile,
-          JSON.stringify({ ids: [...recorded], updatedAt: new Date().toISOString() }, null, 2),
-          'utf8',
-        )
-      }
-      return { seeded, skipped }
+    // Compatibility for hosts calling the pre-1.2 initialization API. Never scan legacy presets.
+    async seedBundledPresets(): Promise<SeedPresetsResult> {
+      await runtime.ensureReady()
+      return { seeded: [], skipped: [] }
     },
 
     async callTool(args, override): Promise<JsonValue> {
@@ -410,6 +366,37 @@ export function createUniversalRuntime(options: UniversalRuntimeOptions = {}): U
       }
       emitChange({ kind: 'skill' })
       return installed
+    },
+
+    async checkUpdates(updateOpts = {}): Promise<UpdateCheckResult> {
+      await runtime.ensureReady()
+      return checkUpdates(
+        {
+          dataDir,
+          repository,
+          currentVersion: pluginVersion(),
+        },
+        updateOpts,
+      )
+    },
+
+    async installOfficialPack(
+      request: UpdateInstallPackRequest,
+    ): Promise<Outcome<UpdateInstallPackResponse>> {
+      await runtime.ensureReady()
+      const outcome = await installCatalogPack(
+        {
+          dataDir,
+          repository,
+          packDeps,
+          currentVersion: pluginVersion(),
+        },
+        request,
+      )
+      if (outcome.ok) {
+        emitChange({ kind: 'import', workflow: outcome.result.name })
+      }
+      return outcome
     },
   }
   return runtime

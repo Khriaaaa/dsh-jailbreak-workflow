@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 文件夹浏览（{@link FolderBrowser}）从哪读：实例里的文件夹资源、记忆库里的一条（`app/memories.ts`），或导出成 skill 前暂存的整个包。
+ * dsh-jailbreak-workflow — 文件夹浏览（{@link FolderBrowser}）从哪读：实例里的文件夹资源、记忆库里的一条（`app/memories.ts`），或导出成 skill 前暂存的整个包。
  *
  * 两边长得一样：列一层、读一份、读一张图，路径都是相对根的 `sub`（`/` 分隔）。浏览框只认 {@link BrowseSource}，
  * 不管背后是哪条 RPC。
@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SkillFileResponse, SkillMeta } from '../../shared/skillPack.ts'
 import type { RunDirResponse, RunImageResponse } from '../../shared/wire.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 import type { RunDir, RunImage } from './useRunFile.ts'
 
 /** 一份文件读回来的样子（同 `run/file`；Markdown 带 YAML 头部时另有解析好的头部与正文）。 */
@@ -27,7 +27,7 @@ export interface BrowseSource {
 
 /** 实例里一个文件夹资源（快照里 `node` 的第 `item` 项）。 */
 export function runFolderSource(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   node: string,
   item: number,
@@ -43,11 +43,7 @@ export function runFolderSource(
 }
 
 /** 导出成 skill 前暂存的包（`pack/skillPreview` 回的 `browse`）；SKILL.md 的头部按 `meta` 现拼。 */
-export function skillPackSource(
-  rpc: WorkflowLiteRpc,
-  token: string,
-  meta: SkillMeta,
-): BrowseSource {
+export function skillPackSource(rpc: WorkflowRpc, token: string, meta: SkillMeta): BrowseSource {
   const at = (sub: string) => ({ token, meta, ...(sub === '' ? {} : { sub }) })
   return {
     key: `skill:${token}:${JSON.stringify(meta)}`,

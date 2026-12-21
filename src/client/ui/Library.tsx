@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 步骤库（左侧浮动面板）。
+ * dsh-jailbreak-workflow — 步骤库（左侧浮动面板）。
  *
  * 两种手势，各管一件事：
  * - **拖**：拖到画布上哪里，步骤就落在哪里。往图里加东西只有这一条路（和右侧面板里那个
@@ -34,7 +34,7 @@ type Section = 'basic' | 'builtin' | 'custom'
 
 const SECTIONS: readonly Section[] = ['basic', 'builtin', 'custom']
 
-const SECTIONS_KEY = 'workflow-lite.library.collapsed'
+const SECTIONS_KEY = 'jailbreak-workflow.library.collapsed'
 
 function readCollapsed(): Section[] {
   try {

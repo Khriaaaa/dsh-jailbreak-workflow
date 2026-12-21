@@ -88,11 +88,14 @@ describe('universal multi-host runtime, MCP server & Studio', () => {
       (listedTools?.result as { tools?: { name: string; _meta?: unknown }[] } | undefined)?.tools ??
       []
     expect(tools.map((t) => t.name)).toEqual([
-      'workflow_lite',
+      'jailbreak_workflow',
+      'workflow_canvas',
+      'workflow_trace',
       'workflow_studio',
       'workflow_import_pack',
       'workflow_export_skill',
       'workflow_sync_skills',
+      'workflow_check_updates',
     ])
     const studioTool = tools.find((t) => t.name === 'workflow_studio')
     expect(studioTool?._meta).toMatchObject({
@@ -121,6 +124,54 @@ describe('universal multi-host runtime, MCP server & Studio', () => {
       openStudio?.result as { structuredContent?: { studioUrl: string | null } } | undefined
     )?.structuredContent
     expect(structured?.studioUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+/)
+  })
+
+  it('isolates desktop sessions and serves the product canvas only to its own origin', async () => {
+    const env = await makeTmpEnv()
+    const runtime = createUniversalRuntime(env)
+    const peer = createUniversalRuntime(env)
+    expect(runtime.sessionId).not.toBe(peer.sessionId)
+    const mcp = createUniversalMcpHandler(runtime)
+    const offline = createUniversalMcpHandler(peer, { disableLocalHttp: true })
+    cleanups.push(
+      () => mcp.dispose(),
+      () => offline.dispose(),
+    )
+    const request = {
+      jsonrpc: '2.0' as const,
+      id: 5,
+      method: 'tools/call',
+      params: { name: 'workflow_canvas', arguments: { workflow: '文案校对' } },
+    }
+    expect((await offline.handleRequest(request))?.result).toMatchObject({ isError: true })
+    const response = (await mcp.handleRequest(request))?.result as {
+      structuredContent: { url: string }
+    }
+    const url = new URL(response.structuredContent.url)
+    expect(url.hostname).toBe('127.0.0.1')
+    expect(url.searchParams.get('workflow')).toBe('文案校对')
+    expect(await (await fetch(url)).text()).toContain('/canvas.js')
+    const post = (origin: string, headers: Record<string, string>) =>
+      fetch(new URL('/canvas-api', url), {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ endpoint: 'models/list', args: {} }),
+      })
+    const canvasHeaders = { 'X-Workflow-Canvas': '1' }
+    expect((await post('https://example.com', canvasHeaders)).status).toBe(403)
+    expect((await post(url.origin, {})).status).toBe(403)
+    expect(await (await post(url.origin, canvasHeaders)).json()).toEqual({
+      ok: true,
+      value: { profiles: [], accounts: [] },
+    })
+    expect(
+      (
+        await mcp.handleRequest({
+          ...request,
+          params: { name: 'workflow_trace', arguments: { instance: '20261212-120000-0000' } },
+        })
+      )?.result,
+    ).toMatchObject({ isError: true })
   })
 
   it('serves live HTTP Studio UI and REST API endpoints', async () => {
@@ -152,31 +203,80 @@ describe('universal multi-host runtime, MCP server & Studio', () => {
     expect(planRes.status).toBe(200)
     const planJson = (await planRes.json()) as { plan: string }
     expect(planJson.plan).toContain('First Step')
+
+    // Persist node positions via /api/wf-positions
+    const posRes = await fetch(`${server.url}/api/wf-positions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workflow: 'api-test', positions: { n1: { x: 320, y: 180 } } }),
+    })
+    expect(posRes.status).toBe(200)
+    const reloaded = await runtime.repository.load('api-test')
+    const movedNode = reloaded.document?.nodes.find((n) => n.id === 'n1')
+    expect(movedNode?.position).toEqual({ x: 320, y: 180 })
   })
 
-  it('auto-seeds bundled 破甲制作 starter workflow once and respects user deletion', async () => {
+  it('starts empty and preserves user workflows without installing any presets or skills', async () => {
     const env = await makeTmpEnv()
     const runtime = createUniversalRuntime(env)
+    await runtime.ensureReady()
+    expect((await runtime.repository.list()).workflows).toEqual([])
+    expect(await runtime.seedBundledPresets({ force: true })).toEqual({ seeded: [], skipped: [] })
+    expect(existsSync(join(env.dataDir, '.seeded-presets.json'))).toBe(false)
+    expect(existsSync(env.skillsRoot)).toBe(false)
+    await runtime.callTool({ action: 'create', workflow: 'my-flow' })
+    const reopened = createUniversalRuntime(env)
+    await reopened.ensureReady()
+    await reopened.seedBundledPresets()
+    expect((await reopened.repository.list()).workflows.map((w) => w.name)).toEqual(['my-flow'])
+    expect(existsSync(env.skillsRoot)).toBe(false)
+  })
 
-    const first = await runtime.seedBundledPresets()
-    expect(first.seeded).toEqual(['破甲制作'])
-    expect(existsSync(join(env.skillsRoot, 'jailbreak-research', 'SKILL.md'))).toBe(true)
+  it('enforces strict CORS allowlist instead of wildcard * on Studio Server (#8)', async () => {
+    const env = await makeTmpEnv()
+    const runtime = createUniversalRuntime(env)
+    const trusted = 'https://trusted.example.app'
+    const server = await startStudioServer(runtime, { port: 0, allowedOrigins: [trusted] })
+    try {
+      // Untrusted origin on GET: must NOT return Access-Control-Allow-Origin
+      const evilGet = await fetch(`${server.url}/api/workflows`, {
+        headers: { Origin: 'https://evil.example.com' },
+      })
+      expect(evilGet.status).toBe(200)
+      expect(evilGet.headers.get('access-control-allow-origin')).toBeNull()
+      expect(evilGet.headers.get('vary')).toContain('Origin')
 
-    const loaded = await runtime.repository.load('破甲制作')
-    expect(loaded.exists).toBe(true)
-    expect(loaded.document?.nodes.length).toBeGreaterThanOrEqual(20)
+      // Untrusted origin on OPTIONS & POST: rejected with 403
+      const evilPreflight = await fetch(`${server.url}/api/tool`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example.com' },
+      })
+      expect(evilPreflight.status).toBe(403)
 
-    // Second run is a no-op
-    const second = await runtime.seedBundledPresets()
-    expect(second.seeded).toEqual([])
-    expect(second.skipped).toContain('破甲制作')
+      const evilPost = await fetch(`${server.url}/api/tool`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example.com' },
+        body: JSON.stringify({ action: 'list' }),
+      })
+      expect(evilPost.status).toBe(403)
 
-    // If user deletes it, it does not resurrect unless force=true
-    await runtime.callTool({ action: 'delete_workflow', workflow: '破甲制作' })
-    const afterDelete = await runtime.seedBundledPresets()
-    expect(afterDelete.seeded).toEqual([])
+      // Trusted origin echoes exact origin (never *)
+      const okGet = await fetch(`${server.url}/api/workflows`, {
+        headers: { Origin: trusted },
+      })
+      expect(okGet.status).toBe(200)
+      expect(okGet.headers.get('access-control-allow-origin')).toBe(trusted)
 
-    const forced = await runtime.seedBundledPresets({ force: true })
-    expect(forced.seeded).toEqual(['破甲制作'])
+      // Same-origin echoes exact origin
+      const selfPost = await fetch(`${server.url}/api/tool`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: server.url },
+        body: JSON.stringify({ action: 'list' }),
+      })
+      expect(selfPost.status).toBe(200)
+      expect(selfPost.headers.get('access-control-allow-origin')).toBe(server.url)
+    } finally {
+      await server.close()
+    }
   })
 })

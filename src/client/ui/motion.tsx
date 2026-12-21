@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 列表的动效：选中底块滑过去（{@link ListThumb}）、增删筛选时其余项滑到新位置（{@link useFlip}）、
+ * dsh-jailbreak-workflow — 列表的动效：选中底块滑过去（{@link ListThumb}）、增删筛选时其余项滑到新位置（{@link useFlip}）、
  * 某一项展开收起时后面的项跟着滑（{@link useResizeFlip}）。
  *
  * 守 `ui.module.css` 开头那条规矩：只动 `transform` / `opacity`，交给合成器。
@@ -80,6 +80,8 @@ const ENTER_MS = 240
 /** 第一次挂上时各项错开多少、最多错开几项（再往后的和第 12 项一起出来）。 */
 const STAGGER_MS = 22
 const STAGGER_MAX = 12
+/** 超过此项数时跳过 FLIP 测量与逐项动画，避免大列表单帧触发布局回流与数百条动画。 */
+const FLIP_MAX_ITEMS = 80
 
 /**
  * 列表里带 `data-flip`（值是项的键）的直接子项：`layout`（各项的键连起来）变了，
@@ -97,6 +99,10 @@ export function useFlip(
   useLayoutEffect(() => {
     const list = ref.current
     if (list === null) return
+    if (list.children.length > FLIP_MAX_ITEMS) {
+      tops.current = null
+      return
+    }
     const first = tops.current === null
     const still = REDUCED?.matches === true
     const next = new Map<string, number>()
@@ -262,6 +268,7 @@ export function useResizeFlip(
       if (list === null || typeof ResizeObserver === 'undefined') return
       const measure = (): Map<HTMLElement, Slot> => {
         const slots = new Map<HTMLElement, Slot>()
+        if (list.children.length > FLIP_MAX_ITEMS) return slots
         for (const child of list.children) {
           if (
             !(child instanceof HTMLElement) ||
@@ -280,6 +287,10 @@ export function useResizeFlip(
       }
       let slots = measure()
       const settle = (): void => {
+        if (list.children.length > FLIP_MAX_ITEMS) {
+          slots = new Map()
+          return
+        }
         const next = measure()
         // 列表里有 Presence 正在长 / 收（它每一帧都在改布局，后面的项本来就是跟着走的）：不再补位移，
         // 两边叠起来，后面的项会被甩到别的项上面。
@@ -300,6 +311,7 @@ export function useResizeFlip(
       }
       const sizes = new ResizeObserver(settle)
       const watch = (): void => {
+        if (list.children.length > FLIP_MAX_ITEMS) return
         for (const child of list.children) {
           if (!leaving.has(child) && !child.hasAttribute('data-no-flip')) sizes.observe(child)
         }
@@ -307,6 +319,10 @@ export function useResizeFlip(
       sizes.observe(list)
       watch()
       const children = new MutationObserver((records) => {
+        if (list.children.length > FLIP_MAX_ITEMS) {
+          slots = new Map()
+          return
+        }
         const still = REDUCED?.matches === true || performance.now() - swappedAt < 80
         if (!still && (exit || enter)) {
           const band = clipBand(list)
@@ -1974,12 +1990,12 @@ export function useGlide(hold: number = GLIDE_HOLD_MS): (pill: HTMLElement | nul
 
 /**
  * 画布这一整块要被卸掉时（模板编辑 ↔ 实例视图）：留一个影子在原处淡出，新画布同时淡入，两边交叉过去。
- * 影子放进视图根（`data-workflow-lite-view`），不放在父节点里——实例视图的外壳跟着一起卸掉，放里面就看不到了。
+ * 影子放进视图根（`data-jailbreak-workflow-view`），不放在父节点里——实例视图的外壳跟着一起卸掉，放里面就看不到了。
  */
 export function useViewGhost(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const el = ref.current
-    const root = el?.closest('[data-workflow-lite-view]') ?? null
+    const root = el?.closest('[data-jailbreak-workflow-view]') ?? null
     return () => {
       // 视图还藏着（第一次加载、没人看见）时从模板换成实例：不留影子，否则淡入时模板的残影会叠在实例上。
       const hidden = root instanceof HTMLElement && root.dataset.booting === 'true'
@@ -2080,7 +2096,7 @@ export function useLineExit(): RefObject<HTMLSpanElement> {
     const field = ref.current
     return () => {
       if (field === null || REDUCED?.matches === true || !field.isConnected) return
-      const root = field.closest<HTMLElement>('[data-workflow-lite-view]')
+      const root = field.closest<HTMLElement>('[data-jailbreak-workflow-view]')
       if (root === null) return
       const bar = getComputedStyle(field, '::after')
       const scale = new DOMMatrixReadOnly(bar.transform).a

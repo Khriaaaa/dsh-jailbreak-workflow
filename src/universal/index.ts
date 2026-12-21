@@ -7,6 +7,7 @@
  * @module @minglink/dsh-jailbreak-workflow/universal
  */
 
+export { startCanvasServer } from './canvasServer.ts'
 export {
   createUniversalMcpHandler,
   MCP_APP_MIME_TYPE,

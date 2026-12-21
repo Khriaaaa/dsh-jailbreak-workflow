@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 导出成 skill 前浏览整个包：预览时把编好的包摆进暂存区，前端像看文件夹一样看它。
+ * dsh-jailbreak-workflow — 导出成 skill 前浏览整个包：预览时把编好的包摆进暂存区，前端像看文件夹一样看它。
  *
  * 暂存目录 `<dataDir>/.pack/<token>/` 里：`skill/` 是包本身（和装到本机的那份一样），`body.md` 是 SKILL.md 的正文。
  * SKILL.md 的头部是前端现填的：看它之前带上 `meta`，按它重写 `skill/SKILL.md`。

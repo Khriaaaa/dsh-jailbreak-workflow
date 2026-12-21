@@ -1,8 +1,8 @@
 {
-  "name": "dsh-workflow-lite-site",
+  "name": "dsh-jailbreak-workflow-site",
   "private": true,
   "type": "module",
-  "description": "dsh-workflow-lite 使用文档站（Starlight）。独立的安装单元，不属于插件包。",
+  "description": "dsh-jailbreak-workflow 使用文档站（Starlight）。独立的安装单元，不属于插件包。",
   "engines": {
     "node": ">=22.12.0"
   },

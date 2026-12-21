@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 派发计划编译器（产品核心）。
+ * dsh-jailbreak-workflow — 派发计划编译器（产品核心）。
  *
  * **纯函数**：不碰磁盘、不看时钟、不用随机数——同一份 `PlanFacts` + 同一份 `GraphAnalysis`
  * + 同一份可选入参 ⇒ **逐字节相同**的输出。物化载荷是 I/O，不在这里。
@@ -29,25 +29,22 @@ import { createHash } from 'node:crypto'
 import { type Dialect, DSH_DIALECT, PORTABLE_DIALECT } from './dialect.ts'
 import { displayBrief, displayOf } from './display.ts'
 import { byId, cycleHasNoExit, edgeWhen, type GraphAnalysis } from './graph.ts'
-import {
-  customAnswers,
-  describeInput,
-  effectiveAnswer,
-  inputReaders,
-  orderedInputs,
-} from './inputs.ts'
+import { customAnswers, describeInput, effectiveAnswer, orderedInputs } from './inputs.ts'
 import { MEMORY_SKILL_FILE, PLAN_SECTIONS, TASK_SECTIONS, VERDICT_PREFIX } from './limits.ts'
-import { displayName, idKey, isStep, resourceIdFor, writeDocument } from './model.ts'
+import { displayName, idKey, isResource, isStep, resourceIdFor, writeDocument } from './model.ts'
+import { usesStepModels } from './models.ts'
 import { isVerdictWhen } from './naming.ts'
 import { isAbsoluteRoot, normalizeRoot, resolveItemPath } from './outputPaths.ts'
 import { hasInstanceVar, INSTANCE_VAR, SKILL_VAR, skillPath } from './pathVars.ts'
 import { isMemory, memoryOf, memoryPrompt } from './presets.ts'
 import {
+  edgeKind,
   isShared,
+  nodeIndex,
   type ResourceInfo,
   resolveHandoff,
   resourceGraph,
-  stepResources,
+  type StepResources,
   underOutputRoot,
 } from './resources.ts'
 import { SKILL_PATHS } from './skillPack.ts'
@@ -66,6 +63,7 @@ import type {
   ValidationProblem,
   WorkflowDocument,
   WorkflowEdge,
+  WorkflowNode,
 } from './types.ts'
 
 // ─────────────────────────────────────────────────────────────
@@ -286,6 +284,8 @@ export function planIdOf(document: WorkflowDocument): PlanId {
 interface RenderContext {
   /** 图分析（环、回边、批次、出边形态）。 */
   analysis: GraphAnalysis
+  /** 全部节点按 `idKey` 的索引（单次建表，供资源 / 输入 / 记忆查询复用）。 */
+  allNodes: ReadonlyMap<string, WorkflowNode>
   /** 规范 `id` → 步骤。同 `id` 重复（保存级）时稳定地取文件中第一条。 */
   nodes: ReadonlyMap<string, StepNode>
   /** `idKey` → 规范 `id`（图内大小写不敏感唯一，渲染一律用规范大小写）。 */
@@ -294,6 +294,26 @@ interface RenderContext {
   inEdges: ReadonlyMap<string, readonly WorkflowEdge[]>
   /** 源节点（规范 `id`）→ 由它出发的活边。 */
   outEdges: ReadonlyMap<string, readonly WorkflowEdge[]>
+  /** 步骤阅读顺序（按批次，同批次按码位序，单次算出复用）。 */
+  order: readonly string[]
+  /** 整张图的资源关系表（单次构建，供计划段与每个步骤任务描述复用）。 */
+  resources: ReadonlyMap<string, ResourceInfo>
+  /** 有内容的资源列表（按 id 码位序，单次排序复用）。 */
+  nonEmpty: readonly ResourceInfo[]
+  /** 交给所有步骤的资源列表（单次过滤复用）。 */
+  shared: readonly ResourceInfo[]
+  /** 步骤 `idKey` → 该步骤读写的资源（单遍扫描边建表）。 */
+  stepResourcesByKey: ReadonlyMap<string, StepResources>
+  /** 输入节点按画布阅读顺序（单次排序复用）。 */
+  inputs: readonly InputNode[]
+  /** 输入节点 `idKey` → 读它的步骤集合（空集合 = 交给所有步骤）。 */
+  inputReadersByKey: ReadonlyMap<string, ReadonlySet<string>>
+  /** 不走回边时的入口步骤（无非回边入边），供 `bypasses` 复用。 */
+  forwardStarts: readonly string[]
+  /** 循环体节点 → 所属循环体。 */
+  cycleByNode: ReadonlyMap<string, CycleGroup>
+  /** 读步骤 → 不走回边时上游全部步骤的 `idKey` 集合（按需惰性缓存）。 */
+  upstreamCache: Map<string, ReadonlySet<string>>
   /** 产出根目录（规范化后）；没配 = 工作区根。 */
   root: string | undefined
   /** 原图（资源读写按它统计）。 */
@@ -304,7 +324,11 @@ interface RenderContext {
   dialect: Dialect
 }
 
+const EMPTY_STEP_RESOURCES: StepResources = { writes: [], reads: [] }
+const EMPTY_READERS: ReadonlySet<string> = new Set()
+
 function buildContext(facts: PlanFacts, analysis: GraphAnalysis, skill?: SkillPlan): RenderContext {
+  const allNodes = nodeIndex(facts.document)
   // 只认步骤：连着资源的线两端有一头不在这里，自然不进前置、分支与循环。
   const steps = facts.document.nodes.filter(isStep)
   const keyToId = new Map<string, string>()
@@ -326,21 +350,88 @@ function buildContext(facts: PlanFacts, analysis: GraphAnalysis, skill?: SkillPl
     inEdges.set(id, [])
     outEdges.set(id, [])
   }
+  const stepResourcesByKey = new Map<string, StepResources>()
+  const inputReadersByKey = new Map<string, Set<string>>()
+  const ensureStepRes = (stepKey: string): StepResources => {
+    let bucket = stepResourcesByKey.get(stepKey)
+    if (bucket === undefined) {
+      bucket = { writes: [], reads: [] }
+      stepResourcesByKey.set(stepKey, bucket)
+    }
+    return bucket
+  }
   for (const edge of facts.document.edges) {
-    const source = keyToId.get(idKey(edge.source))
-    const target = keyToId.get(idKey(edge.target))
-    if (source === undefined || target === undefined) continue
-    outEdges.get(source)?.push(edge)
-    inEdges.get(target)?.push(edge)
+    const srcKey = idKey(edge.source)
+    const tgtKey = idKey(edge.target)
+    const source = keyToId.get(srcKey)
+    const target = keyToId.get(tgtKey)
+    if (source !== undefined && target !== undefined) {
+      outEdges.get(source)?.push(edge)
+      inEdges.get(target)?.push(edge)
+      continue
+    }
+    const kind = edgeKind(allNodes, edge)
+    if (kind === 'write') {
+      const resource = allNodes.get(tgtKey)
+      if (resource !== undefined && isResource(resource)) {
+        ensureStepRes(srcKey).writes.push({ resource, update: edge.data?.update === true, edge })
+      }
+    } else if (kind === 'read') {
+      const resource = allNodes.get(srcKey)
+      if (resource !== undefined && isResource(resource)) {
+        ensureStepRes(tgtKey).reads.push({ resource, edge })
+      }
+    } else if (kind === 'ask') {
+      const step = allNodes.get(tgtKey)
+      if (step !== undefined) {
+        let readers = inputReadersByKey.get(srcKey)
+        if (readers === undefined) {
+          readers = new Set<string>()
+          inputReadersByKey.set(srcKey, readers)
+        }
+        readers.add(step.id)
+      }
+    }
+  }
+
+  const ordered = analysis.batches.flatMap((batch) => batch.nodes)
+  const seenOrder = new Set(ordered)
+  const order = [...ordered, ...analysis.nodeIds.filter((id) => !seenOrder.has(id))]
+
+  const resources = resourceGraph(facts.document, allNodes)
+  const nonEmpty = [...resources.values()]
+    .filter((info) => info.resource.data.items.length > 0)
+    .sort((a, b) => byId(a.resource.id, b.resource.id))
+  const shared = nonEmpty.filter(isShared)
+  const inputs = orderedInputs(facts.document)
+  const forwardStarts = analysis.nodeIds.filter(
+    (id) => !(inEdges.get(id) ?? []).some((edge) => !analysis.backEdges.has(edge.id)),
+  )
+  const cycleByNode = new Map<string, CycleGroup>()
+  for (const group of analysis.cycles) {
+    for (const node of group.nodes) {
+      if (!cycleByNode.has(node)) cycleByNode.set(node, group)
+    }
   }
 
   const root = normalizeRoot(facts.document.settings?.outputRoot)
   return {
     analysis,
+    allNodes,
     nodes,
     keyToId,
     inEdges,
     outEdges,
+    order,
+    resources,
+    nonEmpty,
+    shared,
+    stepResourcesByKey,
+    inputs,
+    inputReadersByKey,
+    forwardStarts,
+    cycleByNode,
+    upstreamCache: new Map(),
     root,
     document: facts.document,
     skill,
@@ -351,7 +442,7 @@ function buildContext(facts: PlanFacts, analysis: GraphAnalysis, skill?: SkillPl
 
 /** 一个步骤读、写的资源 id（按连线在文件里的顺序）。 */
 function resourcesOf(ctx: RenderContext, id: string) {
-  const linked = stepResources(ctx.document, id)
+  const linked = ctx.stepResourcesByKey.get(idKey(id)) ?? EMPTY_STEP_RESOURCES
   // 既读又写的资源只记在写入列（在原文件上更新本来就要先读）。
   const written = new Set(linked.writes.map((item) => item.resource.id))
   return {
@@ -461,19 +552,17 @@ function renderPlan(
 
 /** 一个问题交给谁：没连步骤就是所有步骤，连了的按执行顺序列。 */
 function readersText(ctx: RenderContext, inputId: string): string {
-  const readers = new Set(inputReaders(ctx.document, inputId))
+  const readers = ctx.inputReadersByKey.get(idKey(inputId)) ?? EMPTY_READERS
   if (readers.size === 0) return '交给所有步骤'
-  return `交给 ${stepOrder(ctx)
+  return `交给 ${ctx.order
     .filter((id) => readers.has(id))
     .map(code)
     .join('、')}`
 }
 
 /** 步骤的阅读顺序：按批次（同批次按 `id` 码位序），批次里没有的接在后面。 */
-function stepOrder(ctx: RenderContext): string[] {
-  const ordered = ctx.analysis.batches.flatMap((batch) => batch.nodes)
-  const seen = new Set(ordered)
-  return [...ordered, ...ctx.analysis.nodeIds.filter((id) => !seen.has(id))]
+function stepOrder(ctx: RenderContext): readonly string[] {
+  return ctx.order
 }
 
 /** 概览：一句话说清这是什么、有多大、任务描述在哪。 */
@@ -520,7 +609,7 @@ function beforeSection(facts: PlanFacts, ctx: RenderContext, options?: PlanOptio
   if (facts.document.settings?.setGoal !== false) steps.push([ctx.dialect.goalStep(facts.name)])
   if (ctx.skill === undefined && missingCwd(facts)) steps.push([MISSING_CWD_STEP])
   if (ctx.skill !== undefined) {
-    const inputs = orderedInputs(facts.document)
+    const inputs = ctx.inputs
     if (inputs.length > 0) {
       steps.push([
         SKILL_ASK_STEP,
@@ -567,6 +656,9 @@ function askNotes(data: InputData): string[] {
 
 /** 怎么执行：执行方式、复用执行者、任务不是命令、派发、交接（只讲概念）、证据。 */
 function executionSection(facts: PlanFacts, ctx: RenderContext): string {
+  if (ctx.dialect.id === 'dsh' && usesStepModels(facts.document)) {
+    return [PLAN_SECTIONS.execution, `- **执行方式**：${ctx.dialect.stepModels}`].join('\n')
+  }
   const mode = facts.document.settings?.mode ?? 'auto'
   const reuse = facts.document.settings?.reuse ?? 'auto'
   const leader = mode === 'subagent' || mode === 'team'
@@ -727,10 +819,8 @@ function outsideRoot(ctx: RenderContext, value: string): boolean {
 }
 
 /** 有内容的资源，按 id 码位序（空资源不写）。 */
-function nonEmptyResources(ctx: RenderContext): ResourceInfo[] {
-  return [...resourceGraph(ctx.document).values()]
-    .filter((info) => info.resource.data.items.length > 0)
-    .sort((a, b) => byId(a.resource.id, b.resource.id))
+function nonEmptyResources(ctx: RenderContext): readonly ResourceInfo[] {
+  return ctx.nonEmpty
 }
 
 /** 流程：清单表（按执行顺序）、执行批次、分支、循环、交接（另有安排的线）。 */
@@ -801,7 +891,7 @@ function incomingInOrder(ctx: RenderContext, id: string): WorkflowEdge[] {
 function resourceCells(ctx: RenderContext, id: string): [string, string] {
   const { reads, writes } = resourcesOf(ctx, id)
   const memory = (resourceId: string): boolean => {
-    const node = ctx.document.nodes.find((candidate) => candidate.id === resourceId)
+    const node = ctx.allNodes.get(idKey(resourceId))
     return node !== undefined && isMemory(node)
   }
   return [
@@ -1182,7 +1272,7 @@ const CUSTOM_MARK = '（用户自填）'
  */
 function inputLines(facts: PlanFacts, ctx: RenderContext, indent: string): string[] {
   const lines: string[] = []
-  for (const input of orderedInputs(facts.document)) {
+  for (const input of ctx.inputs) {
     const to = readersText(ctx, input.id)
     lines.push(
       `${indent}- 问：${input.data.question.trim()}（${to}）`,
@@ -1214,11 +1304,11 @@ function answerLines(
  * 就直接写上；还不知道（导出的 skill、没给回答的编译）写明由编排者转交，问题后面带上题型、选项与默认值——
  * 提示词常按选项分情况写（「回答是 A 就……」），执行者得知道可能收到哪几种回答。
  */
-function taskInputLines(facts: PlanFacts, id: string): string[] {
+function taskInputLines(facts: PlanFacts, ctx: RenderContext, id: string): string[] {
   const lines: string[] = []
-  for (const input of orderedInputs(facts.document)) {
-    const readers = inputReaders(facts.document, input.id)
-    if (readers.length > 0 && !readers.includes(id)) continue
+  for (const input of ctx.inputs) {
+    const readers = ctx.inputReadersByKey.get(idKey(input.id)) ?? EMPTY_READERS
+    if (readers.size > 0 && !readers.has(id)) continue
     const question = input.data.question.trim()
     lines.push(
       facts.answers === undefined
@@ -1303,6 +1393,27 @@ function positionLine(facts: PlanFacts, ctx: RenderContext, id: string): string 
  * - **分支**：写它的步骤在上游，但从起点走别的分支能绕开它们到这一步（比如通过判定直接去报告、没经过修复）。
  * 写它的步骤一个都不在上游、也不在同一个环里的，是图本身的问题，交给校验的 `resource_order` 提示。
  */
+function upstreamOf(ctx: RenderContext, reader: string): ReadonlySet<string> {
+  const cached = ctx.upstreamCache.get(reader)
+  if (cached !== undefined) return cached
+  // 不走回边，从读的这一步往回找它的上游。
+  const upstream = new Set<string>()
+  const queue = [reader]
+  for (let head = 0; head < queue.length; head += 1) {
+    for (const edge of ctx.inEdges.get(queue[head] as string) ?? []) {
+      if (ctx.analysis.backEdges.has(edge.id)) continue
+      const source = sourceIdOf(ctx, edge)
+      if (source === undefined) continue
+      const sourceKey = idKey(source)
+      if (upstream.has(sourceKey)) continue
+      upstream.add(sourceKey)
+      queue.push(source)
+    }
+  }
+  ctx.upstreamCache.set(reader, upstream)
+  return upstream
+}
+
 function missingNote(
   ctx: RenderContext,
   writers: readonly string[],
@@ -1310,21 +1421,13 @@ function missingNote(
 ): string | undefined {
   if (writers.length === 0) return undefined
   const keys = new Set(writers.map(idKey))
-  // 不走回边，从读的这一步往回找它的上游。
-  const upstream = new Set<string>()
-  const queue = [reader]
-  while (queue.length > 0) {
-    for (const edge of ctx.inEdges.get(queue.shift() as string) ?? []) {
-      if (ctx.analysis.backEdges.has(edge.id)) continue
-      const source = sourceIdOf(ctx, edge)
-      if (source === undefined || upstream.has(idKey(source))) continue
-      upstream.add(idKey(source))
-      queue.push(source)
-    }
-  }
-  const before = stepOrder(ctx).filter((id) => keys.has(idKey(id)) && upstream.has(idKey(id)))
+  const upstream = upstreamOf(ctx, reader)
+  const before = ctx.order.filter((id) => {
+    const k = idKey(id)
+    return keys.has(k) && upstream.has(k)
+  })
   if (before.length === 0) {
-    const cycle = ctx.analysis.cycles.find((group) => group.nodes.includes(reader))
+    const cycle = ctx.cycleByNode.get(reader)
     const later = (cycle?.nodes ?? []).filter((node) => keys.has(idKey(node))).sort(byId)
     if (later.length === 0) return undefined
     return `写它的 ${later.map(code).join('、')} 在循环里排在这一步之后：第一轮读到这里时它可能还不存在，不存在就跳过；从第二轮起读到的是上一轮写的。`
@@ -1336,20 +1439,25 @@ function missingNote(
 
 /** 不走回边、不经过 `skip` 里的步骤，能不能从起点（没有前置的步骤）走到 `target`。 */
 function bypasses(ctx: RenderContext, skip: ReadonlySet<string>, target: string): boolean {
-  const forward = (edge: WorkflowEdge): boolean => !ctx.analysis.backEdges.has(edge.id)
-  const starts = ctx.analysis.nodeIds.filter(
-    (id) => !skip.has(idKey(id)) && !(ctx.inEdges.get(id) ?? []).some(forward),
-  )
-  const seen = new Set(starts.map(idKey))
-  const queue = [...starts]
-  while (queue.length > 0) {
-    const current = queue.shift() as string
-    if (idKey(current) === idKey(target)) return true
+  const targetKey = idKey(target)
+  const seen = new Set<string>()
+  const queue: string[] = []
+  for (const id of ctx.forwardStarts) {
+    const k = idKey(id)
+    if (skip.has(k)) continue
+    seen.add(k)
+    queue.push(id)
+  }
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head] as string
+    if (idKey(current) === targetKey) return true
     for (const edge of ctx.outEdges.get(current) ?? []) {
-      if (!forward(edge)) continue
+      if (ctx.analysis.backEdges.has(edge.id)) continue
       const next = targetIdOf(ctx, edge)
-      if (next === undefined || skip.has(idKey(next)) || seen.has(idKey(next))) continue
-      seen.add(idKey(next))
+      if (next === undefined) continue
+      const nextKey = idKey(next)
+      if (skip.has(nextKey) || seen.has(nextKey)) continue
+      seen.add(nextKey)
       queue.push(next)
     }
   }
@@ -1358,15 +1466,15 @@ function bypasses(ctx: RenderContext, skip: ReadonlySet<string>, target: string)
 
 /** 任务描述末尾的几段：用户输入、通用约定、这一步的资源、回复要求；什么都没有就是空。 */
 function taskAppendix(facts: PlanFacts, ctx: RenderContext, id: string): string[] {
-  const graph = resourceGraph(ctx.document)
+  const graph = ctx.resources
   const sections: string[] = []
 
-  const inputs = taskInputLines(facts, id)
+  const inputs = taskInputLines(facts, ctx, id)
   if (inputs.length > 0) {
     sections.push([TASK_SECTIONS.inputs, TASK_INPUTS_INTRO, '', ...inputs].join('\n'))
   }
 
-  const shared = nonEmptyResources(ctx).filter(isShared)
+  const shared = ctx.shared
   if (shared.length > 0) {
     const lines = [TASK_SECTIONS.global, TASK_GLOBAL_INTRO]
     for (const info of shared) {
@@ -1384,7 +1492,7 @@ function taskAppendix(facts: PlanFacts, ctx: RenderContext, id: string): string[
     sections.push(lines.join('\n'))
   }
 
-  const linked = stepResources(ctx.document, id)
+  const linked = ctx.stepResourcesByKey.get(idKey(id)) ?? EMPTY_STEP_RESOURCES
   const written = new Set(linked.writes.map((item) => item.resource.id))
   // 按产出 → 更新 → 读取分组，组内按连线顺序。
   const memory = (item: { resource: ResourceNode }): boolean =>
@@ -1453,8 +1561,12 @@ function compileProblemsOf(facts: PlanFacts, options?: PlanOptions): ValidationP
   if (steps.length === 0) {
     add({ level: 'compile', code: 'no_nodes', message: '图内没有步骤，无法编译' })
   }
+  const promptById = new Map<string, string | undefined>()
+  for (const node of steps) {
+    if (!promptById.has(node.id)) promptById.set(node.id, node.data.prompt)
+  }
   for (const id of steps.map((node) => node.id).sort(byId)) {
-    const prompt = steps.find((node) => node.id === id)?.data.prompt
+    const prompt = promptById.get(id)
     if (prompt === undefined || prompt === '') {
       add({
         level: 'compile',

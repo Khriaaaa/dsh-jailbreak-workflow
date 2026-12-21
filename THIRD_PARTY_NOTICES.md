@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-本插件发布的浏览器侧产物 `lib/client.js` 里**内联**了下列第三方代码。
+本插件发布的浏览器侧产物 `lib/client.js` 和 `lib/canvas.js` 里**内联**了下列第三方代码。
 
 Node 侧（`lib/index.mjs`）不内联：`dependencies` 里的 `pathe`、`yaml` 与 `@deepseek-ai/*`
 都以外部 import 的形式保留，由消费者自己的依赖树解析，它们的许可证随各自的上游包分发。
@@ -34,6 +34,9 @@ Node 侧（`lib/index.mjs`）不内联：`dependencies` 里的 `pathe`、`yaml` 
 | `mdurl` | 2.1.0 | [MIT](#mit) |
 | `pathe` | 2.0.3 | [MIT](#mit) |
 | `punycode.js` | 2.3.1 | [MIT](#mit) |
+| `react` | 18.3.1 | [MIT](#mit) |
+| `react-dom` | 18.3.1 | [MIT](#mit) |
+| `scheduler` | 0.23.2 | [MIT](#mit) |
 | `uc.micro` | 3.0.0 | [MIT](#mit) |
 | `use-sync-external-store` | 1.2.0 | [MIT](#mit) |
 | `zustand` | 4.4.0 | [MIT](#mit) |
@@ -69,7 +72,7 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## MIT
 
-`@xyflow/react` 12.12.0、`@xyflow/system` 0.0.83、`classcat` 5.0.5、`get-east-asian-width` 1.7.0、`linkify-it` 6.1.0、`markdown-it` 15.0.2、`markdown-it-cjk-friendly` 3.0.0、`mdurl` 2.1.0、`pathe` 2.0.3、`punycode.js` 2.3.1、`uc.micro` 3.0.0、`use-sync-external-store` 1.2.0、`zustand` 4.4.0
+`@xyflow/react` 12.12.0、`@xyflow/system` 0.0.83、`classcat` 5.0.5、`get-east-asian-width` 1.7.0、`linkify-it` 6.1.0、`markdown-it` 15.0.2、`markdown-it-cjk-friendly` 3.0.0、`mdurl` 2.1.0、`pathe` 2.0.3、`punycode.js` 2.3.1、`react` 18.3.1、`react-dom` 18.3.1、`scheduler` 0.23.2、`uc.micro` 3.0.0、`use-sync-external-store` 1.2.0、`zustand` 4.4.0
 
 ```
 MIT License

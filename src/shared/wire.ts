@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 画布 ↔ host 的线格式。
+ * dsh-jailbreak-workflow — 画布 ↔ host 的线格式。
  *
  * 画布与 host 走**共享 Connection 的 `/api` 通道**（与生态里其它插件同一条路）：
  * host 侧一个 endpoint 注册一条精确 Fetch 路由，客户端用 `connection.rpc.call` 调。
@@ -8,7 +8,10 @@
  * @module @minglink/dsh-jailbreak-workflow/shared/wire
  */
 
+export const WORKFLOW_ROW_ID = 'jailbreak-workflow'
+
 import type { MemoryEntry, MemoryVersionEntry } from './memoryLib.ts'
+import type { AccountBalance, LoginStatus, ModelCatalog, ModelTrace, SaveModel } from './models.ts'
 import type {
   PackApplyRequest,
   PackApplyResponse,
@@ -50,6 +53,12 @@ import type {
   WorkflowDocument,
   WorkflowNode,
 } from './types.ts'
+import type {
+  UpdateCheckRequest,
+  UpdateCheckResult,
+  UpdateInstallPackRequest,
+  UpdateInstallPackResponse,
+} from './update.ts'
 
 /**
  * 共享 Connection 的通道名。
@@ -64,10 +73,10 @@ import type {
 export const API_CHANNEL = '/api'
 
 /** 本插件在 `/api` 下的命名空间（＝ `/api/<namespace>/<endpoint>` 里的那一段）。 */
-export const WORKFLOW_LITE_CHANNEL = 'workflow-lite'
+export const WORKFLOW_CHANNEL = 'jailbreak-workflow'
 
 /** 画布用到的端点。**只列画布真用得上的**——模型那条路走工具，不走 RPC。 */
-export const WORKFLOW_LITE_ENDPOINTS = [
+export const WORKFLOW_ENDPOINTS = [
   'graph/list',
   'graph/load',
   'graph/save',
@@ -94,6 +103,16 @@ export const WORKFLOW_LITE_ENDPOINTS = [
   'run/delete',
   'run/storage',
   'run/start',
+  'models/list',
+  'models/save',
+  'models/delete',
+  'models/account',
+  'models/login',
+  'models/status',
+  'models/catalog',
+  'models/balance',
+  'models/trace',
+  'models/stop',
   'run/file',
   'run/lines',
   'run/image',
@@ -130,27 +149,29 @@ export const WORKFLOW_LITE_ENDPOINTS = [
   'pack/skillDir',
   'pack/skillFile',
   'pack/skillImage',
+  'update/check',
+  'update/installPack',
 ] as const
 
-export type WorkflowLiteEndpoint = (typeof WORKFLOW_LITE_ENDPOINTS)[number]
+export type WorkflowEndpoint = (typeof WORKFLOW_ENDPOINTS)[number]
 
 /**
  * 线方法名（＝ RPC 信封里的 `method`，也是通道内的相对路径）：`<namespace>/<endpoint>`。
  *
  * **不要再拼上通道名**：载波自己会把 `<channel>/<endpoint>` 拼起来，
- * 这里多带一段就会变成 `workflow-lite/workflow-lite/graph/list` 而被拒。
+ * 这里多带一段就会变成 `jailbreak-workflow/jailbreak-workflow/graph/list` 而被拒。
  */
-export function endpointName(endpoint: WorkflowLiteEndpoint): string {
-  return `${WORKFLOW_LITE_CHANNEL}/${endpoint}`
+export function endpointName(endpoint: WorkflowEndpoint): string {
+  return `${WORKFLOW_CHANNEL}/${endpoint}`
 }
 
 /** 路由路径（host 侧注册用）：`<channel>/<method>`。 */
-export function routePath(endpoint: WorkflowLiteEndpoint): string {
+export function routePath(endpoint: WorkflowEndpoint): string {
   return `${API_CHANNEL}/${endpointName(endpoint)}`
 }
 
 /** 客户端调 RPC 用的 (channel, endpoint) 二元组——**唯一出处**，别处不许自己拼。 */
-export function rpcTarget(endpoint: WorkflowLiteEndpoint): {
+export function rpcTarget(endpoint: WorkflowEndpoint): {
   channel: string
   endpoint: string
 } {
@@ -475,7 +496,7 @@ export interface PlanBuildResponse {
 // 调用映射（client 的 typed caller 用它推类型）
 // ─────────────────────────────────────────────────────────────
 
-export interface WorkflowLiteRpcMap {
+export interface WorkflowRpcMap {
   'graph/list': { args: GraphListRequest; result: GraphListResponse }
   'graph/load': { args: GraphLoadRequest; result: GraphLoadResponse }
   'graph/save': { args: GraphSaveRequest; result: GraphSaveResponse }
@@ -513,6 +534,22 @@ export interface WorkflowLiteRpcMap {
   'run/save': { args: RunSaveRequest; result: RunSaveResponse }
   'run/delete': { args: RunDeleteRequest; result: { removed: true } }
   'run/storage': { args: RunStorageRequest; result: StorageStats }
+  'models/list': { args: Record<string, never>; result: ModelCatalog }
+  'models/save': { args: SaveModel; result: ModelCatalog }
+  'models/delete': { args: { id: string }; result: ModelCatalog }
+  'models/account': {
+    args: { id: string; action: 'rename' | 'logout' | 'delete'; name?: string }
+    result: ModelCatalog
+  }
+  'models/login': { args: { id?: string }; result: { attempt: string; url: string } }
+  'models/status': { args: { attempt: string; cancel?: boolean }; result: LoginStatus }
+  'models/catalog': { args: { id: string }; result: { models: { id: string; name: string }[] } }
+  'models/balance': { args: { id: string }; result: AccountBalance }
+  'models/trace': {
+    args: { id: string; index?: number; since?: number }
+    result: ModelTrace | null
+  }
+  'models/stop': { args: { id: string }; result: { stopped: boolean } }
   'run/start': { args: RunStartRequest; result: RunStartResponse }
   'run/file': { args: RunFileRequest; result: RunFileResponse }
   'run/lines': { args: RunLinesRequest; result: RunLinesResponse }
@@ -550,6 +587,8 @@ export interface WorkflowLiteRpcMap {
   'pack/skillDir': { args: SkillBrowseRequest; result: RunDirResponse }
   'pack/skillFile': { args: SkillBrowseRequest; result: SkillFileResponse }
   'pack/skillImage': { args: SkillImageRequest; result: RunImageResponse }
+  'update/check': { args: UpdateCheckRequest; result: UpdateCheckResult }
+  'update/installPack': { args: UpdateInstallPackRequest; result: UpdateInstallPackResponse }
 }
 
 // ── 主机上的东西（资源节点选文件、文件夹、skill 用）─────────
@@ -697,17 +736,21 @@ export interface RunDeleteRequest {
 
 /**
  * `run/start`：画布上的「执行」——用模板现在的样子建一个新实例，归到 `session`，
- * 回一句要发进那个会话的话（前端走会话输入框的标准发送流程发出去）。
+ * 有模型绑定时插件直接执行，否则回一句要发进会话的话。
  */
 export interface RunStartRequest {
+  /** 避免编辑期间其他窗口更改绑定后误发给宿主。 */
+  direct?: boolean
+  onlyStep?: string
   workflow: string
-  session: string
+  session?: string
   /** 那个会话的工作区（状态文件建在这里、计划的「本次执行」也用它）。 */
   cwd?: string
   /** 用户在「执行」前对输入节点的回答（输入 id → 回答）；没回答的用默认值。 */
   answers?: Record<string, InputAnswer>
 }
 export interface RunStartResponse {
+  direct?: true
   instance: InstanceSummary
   prompt: string
 }
@@ -1009,6 +1052,7 @@ export const PLUGIN_CONFIG_KEYS = [
   'saveDebounceMs',
   'maxResultBytes',
   'installSkill',
+  'checkUpdates',
 ] as const
 export type PluginConfigKey = (typeof PLUGIN_CONFIG_KEYS)[number]
 
@@ -1018,6 +1062,7 @@ export interface PluginConfigValues {
   saveDebounceMs: number
   maxResultBytes: number
   installSkill: boolean
+  checkUpdates: boolean
 }
 
 /** 要重启 DSH 才生效的几项（装配时定住的）。 */

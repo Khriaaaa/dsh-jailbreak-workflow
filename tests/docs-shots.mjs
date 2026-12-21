@@ -251,7 +251,7 @@ async function maskLocal(session) {
   await session.evaluate(`(() => {
     const rules = [
       [/[A-Za-z]:[\\\\/][^\\s"'<>]*?docs-ws/g, '~/projects/shop'],
-      [/[A-Za-z]:[\\\\/][^\\s"'<>]*?docs-data/g, '~/.dsh/workflow-lite'],
+      [/[A-Za-z]:[\\\\/][^\\s"'<>]*?docs-data/g, '~/.dsh/jailbreak-workflow'],
       [/(~\\/projects\\/shop)(\\\\[^\\s]*)/g, (_, root, rest) => root + rest.replace(/\\\\/g, '/')],
       [${JSON.stringify(t('会话已不在', 'Session no longer exists'))}, '${t('新建会话', 'New session')}'],
     ]
@@ -530,7 +530,7 @@ async function main(session) {
   const state = parse(await readFile(prepared.result.statePath, 'utf8'))
   fillState(state)
   await writeFile(prepared.result.statePath, stringify(state, { lineWidth: 0 }))
-  const produced = join(WORKSPACE, '.workflow-lite', 'runs', instance, 'out')
+  const produced = join(WORKSPACE, '.jailbreak-workflow', 'runs', instance, 'out')
   await mkdir(produced, { recursive: true })
   const dashFile = join(produced, 'dashboard.html')
   const history = new RunHistory(() => DATA_DIR)
@@ -785,7 +785,7 @@ async function main(session) {
       summary: t('压测完成，p95 在 180ms 左右。', 'Load test done; p95 is around 180 ms.'),
     }
     await writeFile(prepared2.result.statePath, stringify(state2, { lineWidth: 0 }))
-    const out2 = join(WORKSPACE, '.workflow-lite', 'runs', instance2, 'out')
+    const out2 = join(WORKSPACE, '.jailbreak-workflow', 'runs', instance2, 'out')
     await mkdir(join(out2, 'shots'), { recursive: true })
     const levels = ['INFO', 'INFO', 'INFO', 'WARN', 'INFO', 'ERROR']
     const messages = [
@@ -951,7 +951,7 @@ async function main(session) {
     await writeFile(prepared.result.statePath, stringify(state, { lineWidth: 0 }))
     return {
       instanceId: prepared.result.id,
-      out: join(WORKSPACE, '.workflow-lite', 'runs', prepared.result.id, 'out'),
+      out: join(WORKSPACE, '.jailbreak-workflow', 'runs', prepared.result.id, 'out'),
     }
   }
 
@@ -1333,7 +1333,7 @@ async function main(session) {
   await sleep(600)
   await step('canvas-light', async () => {
     await session.evaluate(
-      `document.querySelector('[data-workflow-lite-view]').style.colorScheme = 'light'`,
+      `document.querySelector('[data-jailbreak-workflow-view]').style.colorScheme = 'light'`,
     )
     await sleep(800)
     await session.evaluate(clickTestId('wl-fit'))
@@ -1344,7 +1344,7 @@ async function main(session) {
       await session.evaluate(rectOf('[data-testid="wl-root"]', 0)),
     )
     await session.evaluate(
-      `document.querySelector('[data-workflow-lite-view]').style.colorScheme = ''`,
+      `document.querySelector('[data-jailbreak-workflow-view]').style.colorScheme = ''`,
     )
   })
 }

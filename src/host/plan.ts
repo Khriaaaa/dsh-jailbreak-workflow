@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 编译编排。
+ * dsh-jailbreak-workflow — 编译编排。
  *
  * 纯函数编译器（`shared/compile.ts`）不认识磁盘；这一层负责**把它需要的东西凑齐**：
  * 图（从仓储读，或实例的快照）、任务描述的路径、以及该图的校验结论（警告进「注意事项」）。
@@ -16,10 +16,11 @@
  * @module @minglink/dsh-jailbreak-workflow/host/plan
  */
 
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { buildFullText, buildPlan, buildTaskTexts, planIdOf } from '../shared/compile.ts'
+import { buildFullText, buildPlan, buildTaskTexts } from '../shared/compile.ts'
 import { analyzeGraph } from '../shared/graph.ts'
-import { isStep } from '../shared/model.ts'
+import { isStep, writeDocument } from '../shared/model.ts'
 import { bindRoot, rootOf } from '../shared/outputPaths.ts'
 import { INSTANCE_VAR } from '../shared/pathVars.ts'
 import { bindDirs } from '../shared/resources.ts'
@@ -104,6 +105,48 @@ export async function compileWorkflow(
   return compileDocument(dataDir, name, load.document, load.problems, options, cwd)
 }
 
+/** 只读预览编译结果的 LRU 缓存上限（仅用于 `options.instance === undefined`）。 */
+const MAX_PREVIEW_CACHE = 64
+
+const previewCache = new Map<string, CompileBundle>()
+
+function stableAnswersKey(answers: Readonly<Record<string, InputAnswer>> | undefined): string {
+  if (answers === undefined) return ''
+  const entries = Object.entries(answers).sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify(entries)
+}
+
+function problemsDigest(problems: readonly ValidationProblem[]): string {
+  if (problems.length === 0) return ''
+  return problems
+    .map(
+      (problem) =>
+        `${problem.level}\u001f${problem.code}\u001f${problem.node ?? ''}\u001f${problem.edge ?? ''}\u001f${problem.message}`,
+    )
+    .join('\u001e')
+}
+
+function cloneBundle(bundle: CompileBundle): CompileBundle {
+  return {
+    planId: bundle.planId,
+    plan: bundle.plan,
+    problems: [...bundle.problems],
+    warnings: [...bundle.warnings],
+    payloadPaths: { ...bundle.payloadPaths },
+  }
+}
+
+function rememberPreview(key: string, bundle: CompileBundle): CompileBundle {
+  previewCache.delete(key)
+  previewCache.set(key, bundle)
+  while (previewCache.size > MAX_PREVIEW_CACHE) {
+    const oldest = previewCache.keys().next()
+    if (oldest.done) break
+    previewCache.delete(oldest.value)
+  }
+  return cloneBundle(bundle)
+}
+
 /**
  * 编译一份已经读进来的图（工作流实例的快照走这里：它不在 `workflows/` 里）。
  * @param problems - 该图的校验结论（警告进「注意事项」，也进 `warnings`）。
@@ -116,12 +159,35 @@ export async function compileDocument(
   options: CompileOptions = {},
   cwd?: string,
 ): Promise<Outcome<CompileBundle>> {
-  const analysis = analyzeGraph(document)
-  const planId = planIdOf(document)
+  const docDigest = createHash('sha256').update(writeDocument(document), 'utf8').digest('hex')
+  const planId: PlanId = docDigest.slice(0, 8)
   const instance = options.instance
+  const previewKey =
+    instance === undefined
+      ? [
+          dataDir,
+          name,
+          docDigest,
+          options.full === true ? 'full' : 'dispatch',
+          options.goal ?? '',
+          cwd ?? '',
+          stableAnswersKey(options.answers),
+          problemsDigest(problems),
+        ].join('\u0000')
+      : null
+  if (previewKey !== null) {
+    const cached = previewCache.get(previewKey)
+    if (cached !== undefined) {
+      previewCache.delete(previewKey)
+      previewCache.set(previewKey, cached)
+      return { ok: true, result: cloneBundle(cached) }
+    }
+  }
+
+  const analysis = analyzeGraph(document)
   const id = instance?.id ?? INSTANCE_VAR
   const dir = instance?.dir ?? instanceDir(dataDir, INSTANCE_VAR, cwd)
-  // 产出根目录：没配用默认值（`.workflow-lite/runs/{instance}/out`），有实例就换上实例 id。
+  // 产出根目录：没配用默认值（`.jailbreak-workflow/runs/{instance}/out`），有实例就换上实例 id。
   const root =
     instance === undefined ? rootOf(document.settings) : bindRoot(rootOf(document.settings), id)
   // 工作流目录里的文件（`{workflow}/…`）、记忆库里的（`{memory}/…`）换成绝对路径：执行者拿到的是这台机器上实际的位置。
@@ -152,24 +218,32 @@ export async function compileDocument(
   if (options.full === true) {
     // 整卷版：给人读的，**不写文件**（它是预览 / 导出，不是派发）。
     const text = buildFullText(facts, analysis, planOptions)
+    const bundle: CompileBundle = {
+      planId,
+      plan: text,
+      problems: text === '' ? buildPlan(facts, analysis, planOptions).problems : [],
+      warnings,
+      payloadPaths: asRecord(),
+    }
     return {
       ok: true,
-      result: {
-        planId,
-        plan: text,
-        problems: text === '' ? buildPlan(facts, analysis, planOptions).problems : [],
-        warnings,
-        payloadPaths: asRecord(),
-      },
+      result: previewKey !== null ? rememberPreview(previewKey, bundle) : bundle,
     }
   }
 
   const result: PlanResult = buildPlan(facts, analysis, planOptions)
   if (result.problems.length > 0) {
     // 编译级 ⇒ 不出计划、也不写文件（不留下与计划对不上的任务描述）。
+    const bundle: CompileBundle = {
+      planId,
+      plan: '',
+      problems: result.problems,
+      warnings,
+      payloadPaths: asRecord(),
+    }
     return {
       ok: true,
-      result: { planId, plan: '', problems: result.problems, warnings, payloadPaths: asRecord() },
+      result: previewKey !== null ? rememberPreview(previewKey, bundle) : bundle,
     }
   }
 
@@ -190,9 +264,16 @@ export async function compileDocument(
       }
     }
   }
+  const bundle: CompileBundle = {
+    planId,
+    plan: result.plan,
+    problems: [],
+    warnings,
+    payloadPaths: asRecord(),
+  }
   return {
     ok: true,
-    result: { planId, plan: result.plan, problems: [], warnings, payloadPaths: asRecord() },
+    result: previewKey !== null ? rememberPreview(previewKey, bundle) : bundle,
   }
 }
 

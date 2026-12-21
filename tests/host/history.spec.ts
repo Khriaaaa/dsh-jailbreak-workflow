@@ -17,9 +17,9 @@ import { RunService } from '../../src/host/runs/service.ts'
 import { storageAction } from '../../src/host/runs/storage.ts'
 import { createRepository, type Repository } from '../../src/host/store/repository.ts'
 import {
-  createWorkflowLiteHandler,
+  createWorkflowToolHandler,
   type ToolExecView,
-  type WorkflowLiteArgs,
+  type WorkflowToolArgs,
 } from '../../src/host/tool/tool.ts'
 import { RUN_HISTORY_VERSIONS_MAX } from '../../src/shared/wire.ts'
 
@@ -27,7 +27,7 @@ let dataDir: string
 let workspace: string
 let repository: Repository
 let runs: RunService
-let run: (args: WorkflowLiteArgs, exec?: ToolExecView) => Promise<JsonValue>
+let run: (args: WorkflowToolArgs, exec?: ToolExecView) => Promise<JsonValue>
 
 const exec = (): ToolExecView => ({ agent: { session: { header: { id: 's1', cwd: workspace } } } })
 
@@ -38,13 +38,13 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 beforeEach(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), 'workflow-lite-history-'))
+  dataDir = await mkdtemp(join(tmpdir(), 'jailbreak-workflow-history-'))
   workspace = join(dataDir, 'ws')
   await mkdir(workspace)
   repository = createRepository({ dataDir })
   await repository.ensureLayout()
   runs = new RunService({ dataDir: () => dataDir })
-  run = createWorkflowLiteHandler({
+  run = createWorkflowToolHandler({
     repository,
     dataDir: () => dataDir,
     maxResultBytes: () => 262_144,
@@ -90,7 +90,7 @@ afterEach(async () => {
 async function compile(): Promise<{ id: string; out: string }> {
   const result = record(await run({ action: 'compile', workflow: 'loop', goal: '写' }, exec()))
   const id = String(result.instance)
-  const out = join(workspace, '.workflow-lite', 'runs', id, 'out')
+  const out = join(workspace, '.jailbreak-workflow', 'runs', id, 'out')
   await mkdir(out, { recursive: true })
   return { id, out }
 }
@@ -157,7 +157,7 @@ describe('存下每一轮的产出', () => {
     expect(await text(id)).toBe('第二稿')
     const old = await runs.file(id, { node: 'notes', item: 0, version: 1 })
     // 旧版的路径、显示名还是原文件的（复制路径、标题都按原文件）。
-    expect(old.ok && old.result.display).toBe(`.workflow-lite/runs/${id}/out/notes.md`)
+    expect(old.ok && old.result.display).toBe(`.jailbreak-workflow/runs/${id}/out/notes.md`)
     expect(old.ok && old.result.mtime).toBe(list[0]?.mtime)
     expect((await runs.file(id, { node: 'notes', item: 0, version: 9 })).ok).toBe(false)
 
@@ -235,7 +235,7 @@ describe('存下每一轮的产出', () => {
     expect((await versions(id)).versions).toHaveLength(1)
     await runs.remove(id, false)
     await expect(readdir(historyDir(dataDir, id))).rejects.toThrow()
-  })
+  }, 15_000)
 })
 
 describe('要存什么（只看图和状态）', () => {

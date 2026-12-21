@@ -1,5 +1,5 @@
 /**
- * CDP 会话引导（抄自同作者的 task-runner，改成 workflow-lite 的通道）。
+ * CDP 会话引导（抄自同作者的 task-runner，改成 jailbreak-workflow 的通道）。
  *
  * dsh 0.1.5 起浏览器侧路由都在 Connection 的 `/api` 载波上，而载波要求浏览器会话——
  * 所以脚本先用 `dsh web` 打印的 token 换一次 cookie，Node 侧 RPC 与页面导航共用它。
@@ -18,7 +18,7 @@ export function baseUrl() {
 }
 
 /** 画布 RPC 的通道名。 */
-const CHANNEL = 'workflow-lite'
+const CHANNEL = 'jailbreak-workflow'
 
 function launchToken() {
   const value = process.env.DSH_WEB_TOKEN

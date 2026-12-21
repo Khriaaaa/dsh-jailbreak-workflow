@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 文件仓储：唯一的副作用边界。
+ * dsh-jailbreak-workflow — 文件仓储：唯一的副作用边界。
  *
  * 这一层兑现四条硬规矩：
  * 1. **单文件原子写**——一切写入都经 `atomic.writeFileAtomic`；
@@ -64,6 +64,7 @@ import {
   isMemory,
   type MemoryRef,
   memoryOf,
+  memoryRefs,
   stepMemories,
 } from '../../shared/presets.ts'
 import {
@@ -114,6 +115,7 @@ import {
   unlinkFile,
   writeFileAtomic,
 } from './atomic.ts'
+import { IO_CONCURRENCY, isStatStable, mapLimit, sha256Text } from './concurrency.ts'
 import { mergeDocuments } from './merge.ts'
 import {
   assetsDir,
@@ -137,6 +139,7 @@ import {
 import {
   contentKey,
   countVersions,
+  dropVersionCache,
   parseVersion,
   readVersions,
   type StoredVersion,
@@ -199,7 +202,7 @@ export type DocumentValidator = (
 ) => ValidationProblem[]
 
 export interface RepositoryOptions {
-  /** 数据根目录（Config 的 `dataDir`，默认 `~/.dsh/workflow-lite`）。 */
+  /** 数据根目录（Config 的 `dataDir`，默认 `~/.dsh/jailbreak-workflow`）。 */
   dataDir: string
   /** 见 {@link DocumentValidator}。 */
   validate?: DocumentValidator
@@ -294,6 +297,8 @@ export interface Repository {
   load(workflow: string): Promise<LoadResult>
   save(workflow: string, next: WorkflowDocument, options: SaveOptions): Promise<Outcome<SaveResult>>
   list(): Promise<ListResult>
+  /** 各工作流当前存的那份引用了哪些记忆：记忆 id 的 `idKey` → 工作流名（按名字排）。走元数据缓存，避免上百张图全量重载。 */
+  memoryUsage?(): Promise<Map<string, string[]>>
   create(workflow: string): Promise<Outcome<WriteResult>>
   rename(workflow: string, to: string): Promise<Outcome<WriteResult>>
   remove(workflow: string): Promise<Outcome<WriteResult>>
@@ -584,10 +589,19 @@ const MAX_BASELINES_PER_NAME = 4
  * 版本数（`countVersions`）**不进这里**：新建、删除一个版本不动图文件的 mtime，缓存了会漏失效；
  * 它只是数目录里几个文件名，很便宜，每次照常数。竞态分支（`stat` 成功但随后读不到）也不入缓存。
  */
-const MAX_LIST_CACHE = 512
+const MAX_LIST_CACHE = 4096
 
 /** 缓存里的一条列表项（`versions` 由调用处每次补上）。 */
-type ListEntry = Pick<WorkflowEntry, 'name' | 'nodeCount' | 'updatedAt' | 'invalid' | 'reason'>
+type ListEntry = Pick<
+  WorkflowEntry,
+  'name' | 'nodeCount' | 'edgeCount' | 'updatedAt' | 'invalid' | 'reason'
+>
+
+/** 列表元数据缓存记录：顺带记下该图引用的记忆 id，供 `memoryUsage` 复用，避免整库重读。 */
+interface CachedListEntry {
+  entry: ListEntry
+  memoryIds: readonly string[]
+}
 
 /** `idKey` 归一名 + mtime + size + 同名目录是否存在 ⇒ 一条列表项的身份。 */
 function listCacheKey(name: string, mtimeMs: number, size: number, collides: boolean): string {
@@ -621,10 +635,10 @@ class FileRepository implements Repository {
   private readonly baselines = new Map<string, WorkflowDocument>()
 
   /**
-   * `list()` 的元数据记忆：`listCacheKey(...) → 列表项`。见 {@link MAX_LIST_CACHE} 那段——
-   * 键里编了 mtime 与 size，所以写一次图就自动换键，无需手动失效。
+   * `list()` 的元数据记忆：`listCacheKey(...) → { entry, memoryIds }`。见 {@link MAX_LIST_CACHE} 那段——
+   * 键里编了 mtime 与 size，所以写一次图就自动换键，本进程写后也会强制失效。
    */
-  private readonly listCache = new Map<string, ListEntry>()
+  private readonly listCache = new Map<string, CachedListEntry>()
 
   /** 进程内写锁：一条 promise 链，写路径全程串行。 */
   private chain: Promise<void> = Promise.resolve()
@@ -897,15 +911,13 @@ class FileRepository implements Repository {
     this.reportIgnored(templateNodes, 'templates/nodes/', warnings)
 
     const [workflows, nodes] = await Promise.all([
-      Promise.all(
-        scan.names.map(async (name) => {
-          const [entry, versions] = await Promise.all([
-            this.describeWorkflow(name, scan),
-            countVersions(this.dataDir, name),
-          ])
-          return versions > 0 ? { ...entry, versions } : entry
-        }),
-      ),
+      mapLimit(scan.names, IO_CONCURRENCY, async (name) => {
+        const [described, versions] = await Promise.all([
+          this.describeWorkflowRecord(name, scan),
+          countVersions(this.dataDir, name),
+        ])
+        return versions > 0 ? { ...described.entry, versions } : { ...described.entry }
+      }),
       this.describeTemplates(templateNodes.names, warnings),
     ])
 
@@ -916,6 +928,28 @@ class FileRepository implements Repository {
       },
       warnings,
     }
+  }
+
+  async memoryUsage(): Promise<Map<string, string[]>> {
+    const scan = await scanWorkflowDir(this.dataDir)
+    const records = await mapLimit(scan.names, IO_CONCURRENCY, (name) =>
+      this.describeWorkflowRecord(name, scan),
+    )
+    const usage = new Map<string, string[]>()
+    for (const record of records) {
+      if (record.entry.invalid === true || record.memoryIds.length === 0) continue
+      for (const id of record.memoryIds) {
+        const key = idKey(id)
+        let names = usage.get(key)
+        if (names === undefined) {
+          names = []
+          usage.set(key, names)
+        }
+        names.push(record.entry.name)
+      }
+    }
+    for (const names of usage.values()) names.sort((a, b) => a.localeCompare(b))
+    return usage
   }
 
   // ── 写：图级 ────────────────────────────────────────────────
@@ -1215,6 +1249,7 @@ class FileRepository implements Repository {
       const file = versionFile(this.dataDir, name, n)
       try {
         await writeFileAtomic(file, versionText(next))
+        dropVersionCache(file)
       } catch (error) {
         return mapWriteFailure(error, file)
       }
@@ -1232,6 +1267,7 @@ class FileRepository implements Repository {
       }
       try {
         await unlinkFile(file)
+        dropVersionCache(file)
       } catch (error) {
         return mapWriteFailure(error, file)
       }
@@ -1318,8 +1354,9 @@ class FileRepository implements Repository {
         if (request.mode === 'new') await removeTree(dir)
         if (planned.length > 0) await ensureDir(dir)
         for (const { n, version } of planned) {
+          const file = versionFile(this.dataDir, name, n)
           await writeFileAtomic(
-            versionFile(this.dataDir, name, n),
+            file,
             versionText({
               n,
               createdAt: version.createdAt,
@@ -1327,6 +1364,7 @@ class FileRepository implements Repository {
               document: version.document,
             }),
           )
+          dropVersionCache(file)
         }
       } catch (error) {
         return mapWriteFailure(error, dir)
@@ -1393,6 +1431,7 @@ class FileRepository implements Repository {
     try {
       await ensureDir(versionsDir(this.dataDir, name))
       await writeFileAtomic(file, versionText(version))
+      dropVersionCache(file)
     } catch (error) {
       return mapWriteFailure(error, file)
     }
@@ -1738,7 +1777,7 @@ class FileRepository implements Repository {
 
   /**
    * 改工作流设置。给了的字段才改：`outputRoot` 空串 = 清除（回到默认的
-   * `.workflow-lite/runs/{instance}/out`）、`.` = 工作区根，`mode` / `reuse` 给 `'auto'` = 清除。
+   * `.jailbreak-workflow/runs/{instance}/out`）、`.` = 工作区根，`mode` / `reuse` 给 `'auto'` = 清除。
    */
   async configure(workflow: string, patch: SettingsPatch): Promise<Outcome<WriteResult>> {
     return this.mutate(workflow, async (document) => {
@@ -2015,6 +2054,7 @@ class FileRepository implements Repository {
       }
       try {
         await writeFileAtomic(target, writeNodeTemplate(data))
+        this.templateCache.delete(target)
       } catch (error) {
         return mapWriteFailure(error, target)
       }
@@ -2099,6 +2139,8 @@ class FileRepository implements Repository {
           await writeFileAtomic(target, writeNodeTemplate(data))
           if (renaming) await unlinkFile(oldFile)
         }
+        this.templateCache.delete(oldFile)
+        this.templateCache.delete(target)
       } catch (error) {
         return mapWriteFailure(error, target)
       }
@@ -2129,6 +2171,7 @@ class FileRepository implements Repository {
       }
       try {
         await unlinkFile(target)
+        this.templateCache.delete(target)
       } catch (error) {
         return mapWriteFailure(error, target)
       }
@@ -2297,12 +2340,22 @@ class FileRepository implements Repository {
     }
   }
 
-  private async describeWorkflow(name: string, scan: DirScan): Promise<WorkflowEntry> {
+  private async describeWorkflowRecord(name: string, scan: DirScan): Promise<CachedListEntry> {
     const file = workflowFile(this.dataDir, name)
     // 竞态：扫描之后文件没了。不缓存这种结论（下次可能又不在，也可能换回来）。
     const info = await stat(file).catch(() => null)
     if (info === null) {
-      return { name, nodeCount: 0, updatedAt: 0, invalid: true, reason: '文件在扫描后消失' }
+      return {
+        entry: {
+          name,
+          nodeCount: 0,
+          edgeCount: 0,
+          updatedAt: 0,
+          invalid: true,
+          reason: '文件在扫描后消失',
+        },
+        memoryIds: [],
+      }
     }
     const updatedAt = info.mtimeMs
     const collides = scan.directories.some((dir) => dir.toLowerCase() === name.toLowerCase())
@@ -2313,21 +2366,35 @@ class FileRepository implements Repository {
       // 免得调用处补 `versions` 时改动到缓存里的条目。
       this.listCache.delete(key)
       this.listCache.set(key, cached)
-      return { ...cached }
+      return cached
     }
 
     const text = await readFileText(file)
     if (text === null) {
-      return { name, nodeCount: 0, updatedAt, invalid: true, reason: '文件在扫描后消失' }
+      return {
+        entry: {
+          name,
+          nodeCount: 0,
+          edgeCount: 0,
+          updatedAt,
+          invalid: true,
+          reason: '文件在扫描后消失',
+        },
+        memoryIds: [],
+      }
     }
     const parsed = readDocument(text)
     if (parsed.document === null) {
       return this.rememberListEntry(key, {
-        name,
-        nodeCount: 0,
-        updatedAt,
-        invalid: true,
-        reason: describeProblems(onlyLevel(parsed.problems, 'save')),
+        entry: {
+          name,
+          nodeCount: 0,
+          edgeCount: 0,
+          updatedAt,
+          invalid: true,
+          reason: describeProblems(onlyLevel(parsed.problems, 'save')),
+        },
+        memoryIds: [],
       })
     }
     const errors = onlyLevel(this.validate(parsed.document, name), 'save')
@@ -2341,81 +2408,121 @@ class FileRepository implements Repository {
     }
     if (errors.length > 0) {
       return this.rememberListEntry(key, {
-        name,
-        nodeCount: parsed.document.nodes.length,
-        updatedAt,
-        invalid: true,
-        reason: describeProblems(errors),
+        entry: {
+          name,
+          nodeCount: parsed.document.nodes.length,
+          edgeCount: parsed.document.edges.length,
+          updatedAt,
+          invalid: true,
+          reason: describeProblems(errors),
+        },
+        memoryIds: [],
       })
     }
-    return this.rememberListEntry(key, { name, nodeCount: parsed.document.nodes.length, updatedAt })
+    return this.rememberListEntry(key, {
+      entry: {
+        name,
+        nodeCount: parsed.document.nodes.length,
+        edgeCount: parsed.document.edges.length,
+        updatedAt,
+      },
+      memoryIds: memoryRefs(parsed.document),
+    })
   }
 
   /** 记下稳定算出的列表项并按插入序淘汰最旧的（上限见 {@link MAX_LIST_CACHE}）。 */
-  private rememberListEntry(key: string, entry: ListEntry): WorkflowEntry {
+  private rememberListEntry(key: string, record: CachedListEntry): CachedListEntry {
     this.listCache.delete(key)
-    this.listCache.set(key, entry)
+    this.listCache.set(key, record)
     while (this.listCache.size > MAX_LIST_CACHE) {
       const oldest = this.listCache.keys().next()
       if (oldest.done) break
       this.listCache.delete(oldest.value)
     }
-    return { ...entry }
+    return record
   }
 
   private readonly templateCache = new Map<
     string,
-    { text: string; entry: TemplateEntry; warnings: ToolWarning[] }
+    { mtimeMs: number; size: number; hash: string; entry: TemplateEntry; warnings: ToolWarning[] }
   >()
 
   private async describeTemplates(
     names: readonly string[],
     warnings: ToolWarning[],
   ): Promise<TemplateEntry[]> {
-    const loaded = await Promise.all(
-      names.map(async (name) => {
-        const file = templateFile(this.dataDir, name)
-        const text = await readFileText(file)
-        if (text === null) {
-          this.templateCache.delete(file)
-          return {
-            entry: { name, invalid: true as const, reason: '文件在扫描后消失' },
-            warnings: [] as ToolWarning[],
-          }
-        }
-        const cached = this.templateCache.get(file)
-        if (cached !== undefined && cached.text === text && cached.entry.name === name) {
-          return { entry: { ...cached.entry }, warnings: cached.warnings }
-        }
-        // 解析一次，判定与展示都用它：从前这里和 `templateProblems` 各 parse 一遍。
-        const parsed = parseNodeData(text)
-        const errors = parsed.problems.filter(
-          (problem) => problem.level === 'save' || problem.level === 'compile',
-        )
-        const tplWarnings = problemsToWarnings(parsed.problems)
-        // 顺带给出它的描述：步骤库的条目上要显示"这一步做什么"。
-        const data = parsed.data
-        const description = data.description
-        const described = {
-          ...(description === undefined || description === '' ? {} : { description }),
-          // 我的步骤自己选的图标与颜色：步骤库的条目照着画。
-          ...(data.icon === undefined ? {} : { icon: data.icon }),
-          ...(data.color === undefined ? {} : { color: data.color }),
-        }
-        const entry: TemplateEntry =
-          errors.length > 0
-            ? { name, invalid: true, reason: describeProblems(errors), ...described }
-            : { name, ...described }
+    const loaded = await mapLimit(names, IO_CONCURRENCY, async (name) => {
+      const file = templateFile(this.dataDir, name)
+      const info = await stat(file).catch(() => null)
+      if (info === null || !info.isFile()) {
         this.templateCache.delete(file)
-        this.templateCache.set(file, { text, entry, warnings: tplWarnings })
-        while (this.templateCache.size > MAX_LIST_CACHE) {
-          const oldest = this.templateCache.keys().next()
-          if (oldest.done) break
-          this.templateCache.delete(oldest.value)
+        return {
+          entry: { name, invalid: true as const, reason: '文件在扫描后消失' },
+          warnings: [] as ToolWarning[],
         }
-        return { entry: { ...entry }, warnings: tplWarnings }
-      }),
-    )
+      }
+      const cached = this.templateCache.get(file)
+      if (
+        cached !== undefined &&
+        cached.entry.name === name &&
+        cached.mtimeMs === info.mtimeMs &&
+        cached.size === info.size &&
+        isStatStable(info.mtimeMs)
+      ) {
+        this.templateCache.delete(file)
+        this.templateCache.set(file, cached)
+        return { entry: { ...cached.entry }, warnings: cached.warnings }
+      }
+      const text = await readFileText(file)
+      if (text === null) {
+        this.templateCache.delete(file)
+        return {
+          entry: { name, invalid: true as const, reason: '文件在扫描后消失' },
+          warnings: [] as ToolWarning[],
+        }
+      }
+      const hash = sha256Text(text)
+      if (cached !== undefined && cached.entry.name === name && cached.hash === hash) {
+        cached.mtimeMs = info.mtimeMs
+        cached.size = info.size
+        this.templateCache.delete(file)
+        this.templateCache.set(file, cached)
+        return { entry: { ...cached.entry }, warnings: cached.warnings }
+      }
+      // 解析一次，判定与展示都用它：从前这里和 `templateProblems` 各 parse 一遍。
+      const parsed = parseNodeData(text)
+      const errors = parsed.problems.filter(
+        (problem) => problem.level === 'save' || problem.level === 'compile',
+      )
+      const tplWarnings = problemsToWarnings(parsed.problems)
+      // 顺带给出它的描述：步骤库的条目上要显示"这一步做什么"。
+      const data = parsed.data
+      const description = data.description
+      const described = {
+        ...(description === undefined || description === '' ? {} : { description }),
+        // 我的步骤自己选的图标与颜色：步骤库的条目照着画。
+        ...(data.icon === undefined ? {} : { icon: data.icon }),
+        ...(data.color === undefined ? {} : { color: data.color }),
+      }
+      const entry: TemplateEntry =
+        errors.length > 0
+          ? { name, invalid: true, reason: describeProblems(errors), ...described }
+          : { name, ...described }
+      this.templateCache.delete(file)
+      this.templateCache.set(file, {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        hash,
+        entry,
+        warnings: tplWarnings,
+      })
+      while (this.templateCache.size > MAX_LIST_CACHE) {
+        const oldest = this.templateCache.keys().next()
+        if (oldest.done) break
+        this.templateCache.delete(oldest.value)
+      }
+      return { entry: { ...entry }, warnings: tplWarnings }
+    })
     for (const item of loaded) warnings.push(...item.warnings)
     return loaded.map((item) => item.entry)
   }

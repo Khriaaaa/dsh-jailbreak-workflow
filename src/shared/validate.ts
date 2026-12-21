@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 四级校验。
+ * dsh-jailbreak-workflow — 四级校验。
  *
  * **本节是校验级别的唯一出处**。四条级别的语义：
  * - **保存级**：结构性破损——拒绝加载 / 拒绝写入。JSON 不合法一律走这里，
@@ -118,7 +118,25 @@ export function validateDocument(
 
   const steps = document.nodes.filter(isStep)
   const nodes = nodeIndex(document)
-  const flow = flowEdges(document)
+  const flow = flowEdges(document, nodes)
+  const flowOutByKey = new Map<string, WorkflowEdge[]>()
+  const flowInByKey = new Map<string, WorkflowEdge[]>()
+  for (const edge of flow) {
+    const src = idKey(edge.source)
+    let out = flowOutByKey.get(src)
+    if (out === undefined) {
+      out = []
+      flowOutByKey.set(src, out)
+    }
+    out.push(edge)
+    const tgt = idKey(edge.target)
+    let incoming = flowInByKey.get(tgt)
+    if (incoming === undefined) {
+      incoming = []
+      flowInByKey.set(tgt, incoming)
+    }
+    incoming.push(edge)
+  }
 
   // ── 保存级：图名与节点 id 的文件名约束 ──────────────────────
   const nameProblem = checkName(options.workflowName)
@@ -144,7 +162,12 @@ export function validateDocument(
   const byKey = new Map<string, string[]>()
   for (const node of document.nodes) {
     const key = idKey(node.id)
-    byKey.set(key, [...(byKey.get(key) ?? []), node.id])
+    let list = byKey.get(key)
+    if (list === undefined) {
+      list = []
+      byKey.set(key, list)
+    }
+    list.push(node.id)
   }
   for (const [key, ids] of byKey) {
     if (ids.length < 2) continue
@@ -230,7 +253,12 @@ export function validateDocument(
   for (const edge of document.edges) {
     seenEdgeIds.set(edge.id, (seenEdgeIds.get(edge.id) ?? 0) + 1)
     const key = edgeKey(edge)
-    seenEdgeKeys.set(key, [...(seenEdgeKeys.get(key) ?? []), edge])
+    let dup = seenEdgeKeys.get(key)
+    if (dup === undefined) {
+      dup = []
+      seenEdgeKeys.set(key, dup)
+    }
+    dup.push(edge)
     if (edge.data?.when !== undefined) {
       const problem = checkWhen(edge.data.when)
       if (problem !== null) {
@@ -322,7 +350,7 @@ export function validateDocument(
     }
   }
 
-  const resources = resourceGraph(document)
+  const resources = resourceGraph(document, nodes)
   for (const info of resources.values()) {
     const { resource } = info
     if (resource.data.items.length === 0) {
@@ -414,7 +442,7 @@ export function validateDocument(
     }
   }
   for (const node of steps) {
-    if (classifyShape(flow.filter((edge) => idKey(edge.source) === idKey(node.id))) === 'mixed') {
+    if (classifyShape(flowOutByKey.get(idKey(node.id)) ?? []) === 'mixed') {
       warning.push(
         mk(
           'warning',
@@ -447,7 +475,14 @@ export function validateDocument(
         .filter((item) => isWritable(item) && item.value.trim() !== '')
         .map((item) => outputKey(item.value)),
     )
-    for (const key of keys) pathOwners.set(key, [...(pathOwners.get(key) ?? []), info.resource.id])
+    for (const key of keys) {
+      let owners = pathOwners.get(key)
+      if (owners === undefined) {
+        owners = []
+        pathOwners.set(key, owners)
+      }
+      owners.push(info.resource.id)
+    }
   }
   for (const [path, owners] of pathOwners) {
     if (owners.length < 2) continue
@@ -526,13 +561,22 @@ export function validateDocument(
       )
     }
   }
+  const reachCache = new Map<string, Set<string>>()
+  const reachesMemo = (from: string, to: string): boolean => {
+    let seen = reachCache.get(from)
+    if (seen === undefined) {
+      seen = reachableFrom(analysis, from)
+      reachCache.set(from, seen)
+    }
+    return seen.has(idKey(to))
+  }
   for (const info of resources.values()) {
     if (info.writers.length === 0) continue
     const title = resourceTitle(info.resource)
     // 读它的步骤不在任何一个写它的步骤下游：执行到它时，这份东西可能还没写出来。
     for (const reader of info.readers) {
       if (info.writers.some((writer) => writer.id === reader)) continue
-      const reached = info.writers.some((writer) => reaches(analysis, writer.id, reader))
+      const reached = info.writers.some((writer) => reachesMemo(writer.id, reader))
       if (reached) continue
       hint.push(
         mk(
@@ -566,8 +610,9 @@ export function validateDocument(
 
   const multiStep = steps.length > 1
   for (const node of steps) {
-    const incoming = flow.filter((edge) => idKey(edge.target) === idKey(node.id))
-    const outgoing = flow.filter((edge) => idKey(edge.source) === idKey(node.id))
+    const nodeKey = idKey(node.id)
+    const incoming = flowInByKey.get(nodeKey) ?? []
+    const outgoing = flowOutByKey.get(nodeKey) ?? []
     if (multiStep && incoming.length === 0 && outgoing.length === 0) {
       hint.push(
         mk('hint', 'stray_entry', `节点 ${node.id} 既没有上游也没有下游——孤立节点`, {
@@ -699,20 +744,22 @@ function invalidReason(source: WorkflowNode | undefined, target: WorkflowNode | 
   return '资源不能直接连到资源'
 }
 
-/** 从步骤 `from` 沿步骤间的线（含回边）能不能走到 `to`。 */
-function reaches(analysis: GraphAnalysis, from: string, to: string): boolean {
-  const seen = new Set([idKey(from)])
+/** 从步骤 `from` 沿步骤间的线（含回边）能走到的全部步骤 `idKey`（不含自己，除非有环回到自己）。 */
+function reachableFrom(analysis: GraphAnalysis, from: string): Set<string> {
+  const seen = new Set<string>()
+  const visitedNodes = new Set<string>([idKey(from)])
   const queue = [from]
-  while (queue.length > 0) {
-    const current = queue.shift() as string
+  for (let head = 0; head < queue.length; head += 1) {
+    const current = queue[head] as string
     for (const next of analysis.successors.get(current) ?? []) {
-      if (idKey(next) === idKey(to)) return true
-      if (seen.has(idKey(next))) continue
-      seen.add(idKey(next))
+      const nextKey = idKey(next)
+      seen.add(nextKey)
+      if (visitedNodes.has(nextKey)) continue
+      visitedNodes.add(nextKey)
       queue.push(next)
     }
   }
-  return false
+  return seen
 }
 
 /** 把一份报告摊平成一条通道（`warnings` 用；`problems` 只装编译级，见 8.2）。 */

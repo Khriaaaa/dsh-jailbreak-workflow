@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 记忆库里一条记忆的样子：元数据、列表里的一行、一个版本。
+ * dsh-jailbreak-workflow — 记忆库里一条记忆的样子：元数据、列表里的一行、一个版本。
  *
  * 一条记忆 = `memories/<id>.json`（元数据，插件写）+ `memories/<id>/`（一份 skill 文件夹，执行时的模型写）。
  * 元数据不放进文件夹里：文件夹要原样当 skill 用。版本在 `memory-versions/<id>/` 下，见 `host/store/memoryVersions.ts`。

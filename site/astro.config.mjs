@@ -43,6 +43,7 @@ const sidebar = [
     'manage/hub',
     'settings/plugin',
   ]),
+  { slug: 'community', translations: { en: 'Community' } },
   { slug: 'faq' },
   { slug: 'changelog', translations: { en: 'Changelog' } },
 ]
@@ -54,13 +55,13 @@ export default defineConfig({
   integrations: [
     starlight({
       title: {
-        'zh-CN': '轻量工作流',
-        en: 'Workflow Lite',
+        'zh-CN': '破甲工作流',
+        en: 'Jailbreak Workflow',
       },
       description: 'DeepSeek Harness 的软工作流插件：在画布上设计流程，由模型按计划执行。',
       favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: REPO }],
-      editLink: { baseUrl: `${REPO}/edit/main/site/` },
+      editLink: { baseUrl: `${REPO}/edit/master/site/` },
       defaultLocale: 'root',
       locales: {
         root: { label: '简体中文', lang: 'zh-CN' },

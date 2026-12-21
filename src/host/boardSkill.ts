@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 按需 skill `workflow-board`：怎么写一张在画布上展示的看板（HTML）。
+ * dsh-jailbreak-workflow — 按需 skill `workflow-board`：怎么写一张在画布上展示的看板（HTML）。
  *
  * 只给看板用：资源卡开了画布展示、展示的是 HTML、开着「让模型适配展示」时，编译器在写它的步骤的任务描述里
  * 点名这个 skill（见 shared/dialect.ts 的 `dshDisplayLine`）；图片、Markdown、文本卡不读。
@@ -87,7 +87,7 @@ function fallbackCss(mode: 'light' | 'dark', pad: string): string {
 }
 
 const DESCRIPTION =
-  '写一张在 workflow-lite 画布上展示的看板（HTML）：先定这张卡回答的问题再挑组件，卡片版 + 完整版两套版式，跟着画布主题变色的 --board-* 变量，附一份样式、脚本能照抄的模板。'
+  '写一张在破甲工作流画布上展示的看板（HTML）：先定这张卡回答的问题再挑组件，卡片版 + 完整版两套版式，跟着画布主题变色的 --board-* 变量，附一份样式、脚本能照抄的模板。'
 
 const WHEN_TO_USE =
   '任务描述的「画布展示」里说这个文件是一张看板、让你加载 workflow-board 时。只写看板 HTML 时用；图片、报告、普通网页不用读。'
@@ -706,7 +706,7 @@ const COMPONENT_TABLE = COMPONENTS.map(
   ([name, use, html]) => `**${name}**：${use}\n\n\`\`\`html\n${html}\n\`\`\``,
 ).join('\n\n')
 
-const CONTENT = `# 画布看板（workflow-lite）
+const CONTENT = `# 画布看板（jailbreak-workflow）
 
 看板是一个**自包含的 HTML 文件**，显示在画布的资源卡里；用户也会点开它（插件的查看框），或者在浏览器里单独打开。同一个文件要在三处都好看：
 

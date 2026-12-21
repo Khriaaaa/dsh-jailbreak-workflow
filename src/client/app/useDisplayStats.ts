@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 画布上展示着的资源项：隔一会儿问一次它们在不在、什么时候改的。
+ * dsh-jailbreak-workflow — 画布上展示着的资源项：隔一会儿问一次它们在不在、什么时候改的。
  *
  * 实例视图问这个实例（`run/stat`）；模板视图问「上次执行」——这个工作流最近哪个实例真的生成了它
  * （`run/latest`），模板卡片上就显示那一份，没有就是草图。实例视图从不看别的实例。
@@ -13,7 +13,7 @@ import { idKey, isResource } from '../../shared/model.ts'
 import type { WorkflowDocument } from '../../shared/types.ts'
 import { RUN_STAT_MAX, type RunLatestOutput } from '../../shared/wire.ts'
 import { displayOf } from '../model/display.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import { RUN_POLL_MS } from './useRuns.ts'
 
 export interface DisplayStat {
@@ -75,7 +75,7 @@ function same<V>(previous: V, next: V): V {
  * @returns 按 {@link displayKey}；还没问到的不在表里。
  */
 export function useDisplayStats(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   doc: WorkflowDocument | null,
   interval: number = RUN_POLL_MS,
@@ -115,7 +115,7 @@ const LATEST_POLL_MS = RUN_POLL_MS * 3
  * @returns 按模板里的 {@link displayKey}；哪个实例都没生成的不在表里。
  */
 export function useLatestOutputs(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   workflow: string | null,
   doc: WorkflowDocument | null,
 ): Readonly<Record<string, RunLatestOutput>> {

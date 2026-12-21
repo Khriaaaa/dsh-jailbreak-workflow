@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 把文件拖到带 `data-wl-file-drop` 的区域里：这块区域自己收，宿主不插手。
+ * dsh-jailbreak-workflow — 把文件拖到带 `data-wl-file-drop` 的区域里：这块区域自己收，宿主不插手。
  *
  * 宿主在 `document` 上（冒泡阶段）听所有带文件的拖动：一进页面就盖上整页的「文件或图片拖动到此处即可添加」，
  * 放下去就当对话附件加进去，并且靠它自己的 dragenter / dragleave 计数收起那层。我们在区域里 `stopPropagation`

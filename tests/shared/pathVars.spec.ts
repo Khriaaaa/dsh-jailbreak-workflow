@@ -141,14 +141,16 @@ describe('bindDirs：整张图', () => {
 
 describe('{instance}', () => {
   it('路径里任意位置、出现几次都换', () => {
-    expect(hasInstanceVar('.workflow-lite/runs/{instance}/out')).toBe(true)
+    expect(hasInstanceVar('.jailbreak-workflow/runs/{instance}/out')).toBe(true)
     expect(hasInstanceVar('out')).toBe(false)
     expect(bindInstance('{instance}/a/{instance}.md', 'r1')).toBe('r1/a/r1.md')
     expect(bindInstance('out', 'r1')).toBe('out')
   })
 
   it('根目录：换完再规范化，换成空就是工作区根', () => {
-    expect(bindRoot('.workflow-lite/runs/{instance}/out/', 'r1')).toBe('.workflow-lite/runs/r1/out')
+    expect(bindRoot('.jailbreak-workflow/runs/{instance}/out/', 'r1')).toBe(
+      '.jailbreak-workflow/runs/r1/out',
+    )
     expect(bindRoot('{instance}', '')).toBe('.')
   })
 })

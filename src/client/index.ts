@@ -1,8 +1,8 @@
 /**
- * dsh-workflow-lite — 浏览器半。
+ * dsh-jailbreak-workflow — 浏览器半。
  *
  * 把工作流视图挂到会话页的 tab 上（`conversation.view` 槽位），并接上共享 Connection 的
- * `/api` 通道。UI 文案走本插件的 locale 词典（`workflow-lite`）。
+ * `/api` 通道。UI 文案走本插件的 locale 词典（`jailbreak-workflow`）。
  *
  * tab 的显示名用 **thunk**：槽位每次读取时重新求值，所以切语言不用重新注册。
  *
@@ -24,7 +24,7 @@ import {
   type WorkspacesService,
 } from './app/sessions.ts'
 import { en, NS, zh } from './i18n.ts'
-import { createWorkflowLiteRpc, requireRpcCarrier } from './rpc.ts'
+import { createWorkflowRpc, requireRpcCarrier } from './rpc.ts'
 import { WorkflowView, type WorkflowViewInjected } from './ui/WorkflowView.tsx'
 
 /** 视图需要的三个客户端服务。 */
@@ -36,11 +36,11 @@ export const inject = ['slots', 'locale', 'connection']
  */
 export function apply(ctx: ClientContext): void {
   // e2e 探针：验收脚本据此确认客户端半真的加载并执行了（无断言、无副作用）。
-  Object.assign(globalThis, { __WORKFLOW_LITE__: NS })
+  Object.assign(globalThis, { __JAILBREAK_WORKFLOW__: NS })
 
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'workflow-lite: dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'jailbreak-workflow: dictionaries')
 
-  const rpc = createWorkflowLiteRpc(requireRpcCarrier(ctx.get('connection')))
+  const rpc = createWorkflowRpc(requireRpcCarrier(ctx.get('connection')))
 
   // 「执行」要的会话列表与发消息：两个服务可选，接上了才能用（缺了视图照常，只是「执行」灰掉）。
   const sessions = createSessionBridge()
@@ -49,7 +49,7 @@ export function apply(ctx: ClientContext): void {
       sub.get('sessions') as unknown as SessionsService,
       sub.get('conversation') as unknown as ConversationService,
     )
-    sub.effect(() => () => sessions.detach(), 'workflow-lite: session bridge')
+    sub.effect(() => () => sessions.detach(), 'jailbreak-workflow: session bridge')
   })
   // 「新建会话执行」要知道本会话在哪个工作区，执行完跳到那个会话：两个服务同样可选。
   ctx.inject(['workspaces', 'uiWorkspace'], (sub) => {
@@ -59,7 +59,7 @@ export function apply(ctx: ClientContext): void {
     )
     sub.effect(
       () => () => sessions.attachWorkspaces(undefined, undefined),
-      'workflow-lite: workspace navigation',
+      'jailbreak-workflow: workspace navigation',
     )
   })
 
@@ -69,14 +69,14 @@ export function apply(ctx: ClientContext): void {
     const remote = sub.get('remote') as unknown as { session?: SessionRemote } | undefined
     if (remote?.session === undefined) return
     desktop.attach(remote.session)
-    sub.effect(() => () => desktop.detach(), 'workflow-lite: desktop bridge')
+    sub.effect(() => () => desktop.detach(), 'jailbreak-workflow: desktop bridge')
   })
 
   ctx.slots.inject('conversation.view', () =>
     ctx.slots.register(
       {
         name: 'conversation.view',
-        id: 'workflow-lite',
+        id: 'jailbreak-workflow',
         order: 20,
         label: () =>
           ctx.locale.getLocale().active.startsWith('zh') ? zh['tab.label'] : en['tab.label'],

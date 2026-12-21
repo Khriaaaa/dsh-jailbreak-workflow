@@ -233,7 +233,7 @@ describe('导出 → 导入（新工作流）', () => {
     const exported = expectOk(
       await exportPack(from.deps, { name: 'review', versions: [1, 2], pack }),
     )
-    expect(exported.fileName).toBe('review.wflite.zip')
+    expect(exported.fileName).toBe('review.wf.zip')
     const zip = await download(from.dataDir, exported.token)
 
     // 本机的工作流没被改写。
@@ -670,6 +670,33 @@ describe('旧写法 {assets}（0.4.0 – 0.6.0 的数据）', () => {
     expect(plan.plan).toContain(slash(join(assetsDir(to.dataDir, 'review'), 'spec.md')))
     expect(plan.plan).not.toContain('{assets}')
     expect(plan.plan).not.toContain('{workflow}')
+  })
+
+  it('拒绝旧版 .wflite.zip（kind=dsh-workflow-lite.workflow），仅接受 dsh-jailbreak-workflow.workflow 包', async () => {
+    const { from } = await sourceSide()
+    const scan = expectOk(await scanPack(from.deps, { name: 'review', versions: [1, 2] }))
+    const pack = scan.items.filter((item) => item.state === 'pack').map((item) => item.key)
+    const exported = expectOk(
+      await exportPack(from.deps, { name: 'review', versions: [1, 2], pack }),
+    )
+    expect(exported.fileName).toBe('review.wf.zip')
+    const opened = expectOk(openPack(await download(from.dataDir, exported.token)))
+    expect(opened.manifest.kind).toBe('dsh-jailbreak-workflow.workflow')
+
+    // 构造一份历史旧包：清单里的 kind 为已废弃的 dsh-workflow-lite.workflow
+    const legacyEntries: Record<string, Uint8Array> = {}
+    for (const [path, data] of opened.entries) {
+      if (path === 'manifest.json') {
+        const parsed = JSON.parse(new TextDecoder().decode(data)) as Record<string, unknown>
+        parsed.kind = 'dsh-workflow-lite.workflow'
+        parsed.plugin = '0.11.1'
+        legacyEntries[path] = strToU8(JSON.stringify(parsed, null, 2))
+      } else {
+        legacyEntries[path] = data
+      }
+    }
+    const legacyZip = zipSync(legacyEntries)
+    expect(openPack(legacyZip).ok).toBe(false)
   })
 })
 

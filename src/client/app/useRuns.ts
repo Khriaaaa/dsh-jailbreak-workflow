@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流实例的两只钩子：
+ * dsh-jailbreak-workflow — 工作流实例的两只钩子：
  * - {@link useRuns}：本会话（或全部）的实例列表与当前实例；
  * - {@link useRun}：正在看的那一个实例——轮询状态文件、攒草稿、冲突、保存并通知模型。
  *
@@ -35,7 +35,7 @@ import {
   valueAt,
 } from '../model/runDraft.ts'
 import type { SideHistory } from '../model/runHistory.ts'
-import { errorCode, errorMessage, type WorkflowLiteRpc, WorkflowLiteRpcError } from '../rpc.ts'
+import { errorCode, errorMessage, type WorkflowRpc, WorkflowRpcError } from '../rpc.ts'
 
 /** 实例视图轮询的间隔。 */
 export const RUN_POLL_MS = 5000
@@ -114,7 +114,7 @@ export interface Runs {
   ): Promise<RunSaveResponse>
 }
 
-export function useRuns(rpc: WorkflowLiteRpc, session: string | undefined): Runs {
+export function useRuns(rpc: WorkflowRpc, session: string | undefined): Runs {
   const [list, setList] = useState<InstanceSummary[]>([])
   const [current, setCurrent] = useState<string | undefined>(undefined)
   const [loaded, setLoaded] = useState(false)
@@ -261,7 +261,7 @@ interface DraftStacks {
 }
 
 function draftKey(id: string): string {
-  return `workflow-lite.run-draft.${id}`
+  return `jailbreak-workflow.run-draft.${id}`
 }
 
 /** 草稿存在本地：关掉实例视图或切走再回来，接着改。 */
@@ -289,7 +289,7 @@ function writeDraft(id: string, edits: StateEdit[], note: string): void {
 }
 
 export function useRun(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   id: string,
   session: string | undefined,
   t: T,
@@ -565,7 +565,7 @@ export function useRun(
       } catch (caught) {
         if (
           errorCode(caught) === 'conflict' &&
-          !(caught instanceof WorkflowLiteRpcError && caught.details.get('graph') === true)
+          !(caught instanceof WorkflowRpcError && caught.details.get('graph') === true)
         ) {
           // 有字段在开始改之后被模型改过：重新读一遍，冲突会在草稿上标出来。
           await load(true)

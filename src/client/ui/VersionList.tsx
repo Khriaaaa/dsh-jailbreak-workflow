@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 一列版本：上面「说明 + 存为版本」，下面版本列表（新的在前）。
+ * dsh-jailbreak-workflow — 一列版本：上面「说明 + 存为版本」，下面版本列表（新的在前）。
  *
  * 工作流的版本（{@link VersionList}）与记忆的版本（{@link MemoryVersionList}）同一个样子（{@link VersionShell}）。
  * 编辑页的「版本」对话框与工作流中心共用。存的、比的都是磁盘上那份
@@ -17,7 +17,7 @@ import { useMemoryVersions } from '../app/useMemoryVersions.ts'
 import { useVersions, type VersionNotice } from '../app/useVersions.ts'
 import type { T } from '../i18n.ts'
 import { formatBytes } from '../model/fileKind.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import { Icon } from './Icon.tsx'
 import { Checkbox, useResizeFlip } from './motion.tsx'
 import { cx } from './primitives.tsx'
@@ -29,7 +29,7 @@ import v from './versions.module.css'
 /** 工作流的版本。`memories` 给了（这张引用的记忆条数）就在存的那一栏挂「连同记忆一起存」。 */
 export function VersionList(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   name: string
   before?: () => Promise<boolean>
   onRestored?: () => void
@@ -82,7 +82,7 @@ export function VersionList(props: {
 /** 一条记忆的版本：点一行看那一版的文件。 */
 export function MemoryVersionList(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   store: MemoryStore
   id: string
   desktop: Desktop | undefined

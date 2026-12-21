@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 顶栏下拉里的搜索与分组：一个搜索框同时过滤「实例」和「工作流」，
+ * dsh-jailbreak-workflow — 顶栏下拉里的搜索与分组：一个搜索框同时过滤「实例」和「工作流」，
  * 实例默认只露出最近几个，其余折在「显示全部」后面。纯函数，不碰界面。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/model/switcherSearch

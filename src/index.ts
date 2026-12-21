@@ -1,12 +1,11 @@
 /**
- * dsh-workflow-lite — host 半。
+ * dsh-jailbreak-workflow — host 半。
  *
  * 三件事：把**文件仓储**（单文件 JSON、原子写、写前哈希 + 字段级合并）接到活配置上；
- * 注册**唯一的模型可见工具** `workflow_lite`（17 个 action，没有档位开关）；把**画布 RPC**
+ * 注册**唯一的模型可见工具** `jailbreak_workflow`（17 个 action，没有档位开关）；把**画布 RPC**
  * 挂到共享 Connection 的 `/api` 通道上（只在有 web 的 profile 里挂，缺它不影响工具可用）。
  *
- * 这个插件**不执行任何节点**：它只管理文件、渲染画布、把图编译成一份派发计划，
- * 拿到计划的模型自己决定怎么执行。插件不调度，就没有并发/超时/重试/锁/心跳/恢复。
+ * 有模型绑定的图由插件按步骤调用提供方。未绑定的图沿用宿主派发计划。
  * 每次执行都是一个工作流实例：图的快照 + 工作区里的实例目录（任务描述、默认产出）。开了「记录运行状态」
  * 的图还带一份状态：主 agent 经工具的 `state` 动作记进度，用户在画布上看、改，改动通知回模型。
  *
@@ -25,29 +24,26 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-tools'
 import { registerAuthoringSkill } from './host/authoringSkill.ts'
 import { registerBoardSkill } from './host/boardSkill.ts'
-import {
-  CONFIG_KEYS,
-  Config,
-  WORKFLOW_LITE_ROW_ID,
-  type WorkflowLiteSettings,
-} from './host/config.ts'
+import { CONFIG_KEYS, Config, WORKFLOW_ROW_ID, type WorkflowSettings } from './host/config.ts'
 import type { SkillLister } from './host/hostFs.ts'
+import { ModelStore, modelHome } from './host/models/catalog.ts'
+import { ModelExecutor } from './host/models/executor.ts'
 import type { SettingsPort } from './host/pluginConfig.ts'
-import { registerWorkflowLiteRpc } from './host/rpc.ts'
+import { registerWorkflowRpc } from './host/rpcTransport.ts'
 import { createNotify } from './host/runs/notice.ts'
 import { RunService } from './host/runs/service.ts'
 import { registerRunStateSkill } from './host/runs/skill.ts'
 import { createSkillViewer } from './host/skillView.ts'
+import { migrateLegacyDataDir } from './host/store/migrate.ts'
 import { memoryMetaFile } from './host/store/paths.ts'
 import { createRepository, type Repository, reportProblems } from './host/store/repository.ts'
-import { registerWorkflowLiteTool } from './host/tool/tool.ts'
+import { registerWorkflowTool } from './host/tool/tool.ts'
 import { pluginVersion } from './host/version.ts'
 import type { WorkflowDocument } from './shared/types.ts'
 import { validateDocument } from './shared/validate.ts'
-import { createUniversalRuntime } from './universal/runtime.ts'
 
 /** Host 插件名（也是 profile patch 那行的 id）。 */
-export const name = WORKFLOW_LITE_ROW_ID
+export const name = WORKFLOW_ROW_ID
 
 /** 插件的配置声明——Cordis 从入口模块的命名空间上读它。 */
 export { Config }
@@ -65,7 +61,7 @@ export const inject = ['tools']
  * @param ctx - host 插件上下文。
  * @param config - 解析后的活配置（`Volatile` 引用，写入时就地更新）。
  */
-export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise<void> {
+export async function apply(ctx: Context, config: WorkflowSettings): Promise<void> {
   // 仓储不认识 Config：`maxNodes` 这类活值由装配方闭包进来。
   // 数据根在装配时定住：仓储、实例、工具、画布都用这同一个，改了设置要重启才换（设置页会这么说）。
   // 要是各处各读活值，改到一半就会出现「图在旧目录、实例在新目录」。
@@ -82,26 +78,27 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
   const dataDir = (): string => dataDirAtStart
   const repository: Repository = createRepository({ dataDir: dataDirAtStart, validate })
 
+  if (process.env.VITEST === undefined) {
+    const migrated = await migrateLegacyDataDir(dataDirAtStart).catch(() => null)
+    if (migrated?.migrated) {
+      ctx.logger.info(
+        `[jailbreak-workflow] 已从旧数据目录一次性迁移 ${migrated.copied.join('、')} 到 ${dataDirAtStart}`,
+      )
+    }
+  }
+
   // 首次启动按需建 `workflows/` 与 `templates/nodes/`；**不建 `.dispatch/`**
   // （那是派生物，编译时才出现）。目录不可用只是警告——工具会把它翻成 `invalid_args`。
   const layout = await repository.ensureLayout()
   if (!layout.ok) {
-    ctx.logger.warn(`[workflow-lite] 数据目录不可用：${layout.error.message}`)
-  } else if (process.env.VITEST === undefined) {
-    // 首次启动自动导入内置起始工作流（破甲制作 v3），已存在或曾删除则跳过。
-    const seeder = createUniversalRuntime({
-      dataDir: dataDirAtStart,
-      skillsRoot: join(homedir(), '.agents', 'skills'),
-    })
-    await seeder.seedBundledPresets().catch((err: unknown) => {
-      ctx.logger.warn(
-        `[workflow-lite] 内置工作流预置跳过：${err instanceof Error ? err.message : String(err)}`,
-      )
-    })
+    ctx.logger.warn(`[jailbreak-workflow] 数据目录不可用：${layout.error.message}`)
   }
 
   // 工作流实例：建实例、出计划、读写运行状态、把用户的改动通知给模型。
+  const models = new ModelExecutor(new ModelStore(modelHome(dataDirAtStart)), dataDirAtStart)
+  ctx.effect(() => () => models.dispose(), 'jailbreak-workflow: model calls')
   const runs = new RunService({
+    models,
     dataDir,
     validate,
     notify: createNotify(ctx),
@@ -118,31 +115,34 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
       () => () => {
         skills = undefined
       },
-      'workflow-lite: skill catalog',
+      'jailbreak-workflow: skill catalog',
     )
     if (!config.installSkill.get()) return
     skillsCtx.effect(
       () => registerAuthoringSkill(skillsCtx),
-      'workflow-lite: workflow-authoring skill',
+      'jailbreak-workflow: workflow-authoring skill',
     )
     skillsCtx.effect(
       () => registerRunStateSkill(skillsCtx),
-      'workflow-lite: workflow-run-state skill',
+      'jailbreak-workflow: workflow-run-state skill',
     )
-    skillsCtx.effect(() => registerBoardSkill(skillsCtx), 'workflow-lite: workflow-board skill')
+    skillsCtx.effect(
+      () => registerBoardSkill(skillsCtx),
+      'jailbreak-workflow: workflow-board skill',
+    )
   })
 
   // 唯一的工具：**始终注册**，没有 `off`/`read`/`readwrite` 那套档位——
   // 装不装这个插件才是开关；要临时限制用 DSH 自己的工具过滤。
   ctx.effect(
     () =>
-      registerWorkflowLiteTool(ctx, {
+      registerWorkflowTool(ctx, {
         repository,
         dataDir,
         maxResultBytes: () => config.maxResultBytes.get(),
         runs,
       }),
-    'workflow-lite: workflow_lite tool',
+    'jailbreak-workflow: jailbreak_workflow tool',
   )
 
   // DSH 的设置服务（可选）：工作流中心「设置」页经它读写本插件那一行配置。
@@ -154,11 +154,11 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
       () => () => {
         settings = undefined
       },
-      'workflow-lite: settings forms',
+      'jailbreak-workflow: settings forms',
     )
     settingsCtx.effect(
       () => settingsCtx.settings.configure({ auto: false }, ctx.fiber),
-      'workflow-lite: own settings page',
+      'jailbreak-workflow: own settings page',
     )
   })
   const liveConfig = () => ({
@@ -167,11 +167,12 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
     saveDebounceMs: config.saveDebounceMs.get(),
     maxResultBytes: config.maxResultBytes.get(),
     installSkill: config.installSkill.get(),
+    checkUpdates: config.checkUpdates.get(),
   })
 
   // 画布 RPC：只在 connection 可用时挂。
   ctx.inject(['connection'], (connectionCtx) => {
-    registerWorkflowLiteRpc(connectionCtx, {
+    registerWorkflowRpc(connectionCtx, {
       repository,
       dataDir,
       limits: () => ({
@@ -187,9 +188,10 @@ export async function apply(ctx: Context, config: WorkflowLiteSettings): Promise
         plugin: pluginVersion(),
         validate,
       },
+      update: { enabled: () => config.checkUpdates.get() },
     })
   })
 }
 
-/** 五个配置键（文档与测试用）。`dataDir` 改动需要重启——仓储在装配时定住数据根。 */
+/** 六个配置键（文档与测试用）。`dataDir` 改动需要重启——仓储在装配时定住数据根。 */
 export { CONFIG_KEYS }

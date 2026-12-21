@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 文件格式、线格式与校验词汇表。
+ * dsh-jailbreak-workflow — 文件格式、线格式与校验词汇表。
  *
  * 事实源是 `workflows/<图名>.json`：React Flow 原生三件套 `{ nodes, edges, viewport }`
  * 加我们自己的 `data`。本模块**只放类型与常量，不 import 任何 DSH 包、不含副作用**，
@@ -338,6 +338,8 @@ export interface InputData {
 }
 
 export interface NodeData {
+  /** 本机模型配置的稳定标识。工作流、版本与实例只保存引用。 */
+  modelRef?: string
   /** 显示名。不要求唯一、不参与寻址与排序；缺省或空串时回落渲染 `id`。**不得含换行或 `|`**。 */
   label?: string
   /** 一句话说明这一步做什么（给人看：步骤库、卡片）。**不进计划**，也不进载荷。 */
@@ -534,10 +536,10 @@ export interface ValidationProblem {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 工具线格式（唯一工具 workflow_lite，17 个 action，见 {@link ACTIONS}）
+// 工具线格式（唯一工具 jailbreak_workflow，17 个 action，见 {@link ACTIONS}）
 // ─────────────────────────────────────────────────────────────
 
-export const TOOL_NAME = 'workflow_lite'
+export const TOOL_NAME = 'jailbreak_workflow'
 
 export const ACTIONS = [
   'list',
@@ -608,6 +610,8 @@ export interface TemplateEntry {
 export interface WorkflowEntry {
   name: string
   nodeCount: number
+  /** 连线数（由列表元数据缓存顺带给出，免去外部 N+1 二次 load）。 */
+  edgeCount?: number
   /** 那份 JSON 的 mtime（选择器"最近修改"的判据）。 */
   updatedAt: number
   invalid?: true

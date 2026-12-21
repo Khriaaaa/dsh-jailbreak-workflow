@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 用系统里的程序打开文件（和 DSH 文档预览右上角那个按钮同一套能力）。
+ * dsh-jailbreak-workflow — 用系统里的程序打开文件（和 DSH 文档预览右上角那个按钮同一套能力）。
  *
  * 借宿主的 Session Remote：`canOpenWorkspacePath`（这台宿主有没有桌面）、
  * `workspacePathApplications`（这类文件注册了哪些程序、哪个是默认）、`openWorkspacePath`

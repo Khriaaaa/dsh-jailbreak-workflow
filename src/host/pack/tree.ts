@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 打包时看一棵目录：有哪些文件、多大、内容哈希。
+ * dsh-jailbreak-workflow — 打包时看一棵目录：有哪些文件、多大、内容哈希。
  *
  * 跳过 `.git`、`node_modules` 与树里面的符号链接（链出去的东西不该被悄悄打进包）；超过上限就停下报 `over`，
  * 不读完一整棵大树。路径一律用 `/` 分隔、相对树根。
@@ -11,7 +11,9 @@ import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { type AsyncZipOptions, type UnzipOptions, unzip, zip } from 'fflate'
 import { PACK_MAX_BYTES, PACK_MAX_FILES, PACK_SKIP_DIRS, type PackFile } from '../../shared/pack.ts'
+import { IO_CONCURRENCY, mapLimit } from '../store/concurrency.ts'
 
 export interface TreeFile {
   /** 相对树根（单个文件时是它的文件名）。 */
@@ -114,15 +116,51 @@ export async function readTree(
   tree: Tree,
   prefix = '',
 ): Promise<{ files: PackFile[]; data: Map<string, Uint8Array> }> {
-  const files: PackFile[] = []
-  const data = new Map<string, Uint8Array>()
-  for (const file of tree.files) {
+  const loaded = await mapLimit(tree.files, IO_CONCURRENCY, async (file) => {
     const bytes = new Uint8Array(await readFile(file.full))
     const path = prefix === '' ? file.rel : `${prefix}/${file.rel}`
-    files.push({ path, bytes: bytes.length, sha256: sha256(bytes) })
-    data.set(path, bytes)
+    return { meta: { path, bytes: bytes.length, sha256: sha256(bytes) }, bytes }
+  })
+  const files: PackFile[] = []
+  const data = new Map<string, Uint8Array>()
+  for (const item of loaded) {
+    files.push(item.meta)
+    data.set(item.meta.path, item.bytes)
   }
   return { files, data }
+}
+
+/** 异步打包 zip（大文件自动走 worker，避免导出几十 MB 包时卡住宿主事件循环）。 */
+export function zipAsync(
+  entries: Record<string, Uint8Array>,
+  options: AsyncZipOptions = { level: 6 },
+): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    zip(entries, options, (error, data) => {
+      if (error !== null) reject(error)
+      else resolve(data)
+    })
+  })
+}
+
+/** 异步解包 zip（大文件自动走 worker，避免导入几十 MB 包时卡住宿主事件循环）。 */
+export function unzipAsync(
+  data: Uint8Array,
+  options?: UnzipOptions,
+): Promise<Record<string, Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    if (options === undefined) {
+      unzip(data, (error, files) => {
+        if (error !== null) reject(error)
+        else resolve(files)
+      })
+    } else {
+      unzip(data, options, (error, files) => {
+        if (error !== null) reject(error)
+        else resolve(files)
+      })
+    }
+  })
 }
 
 /** 一棵树的内容指纹（文件清单 + 每个文件的哈希）：比两份 skill 一不一样用。 */

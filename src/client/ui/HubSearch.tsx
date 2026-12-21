@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心各页左栏顶上的搜索框（运行实例、工作流、记忆共用）。
+ * dsh-jailbreak-workflow — 工作流中心各页左栏顶上的搜索框（运行实例、工作流、记忆共用）。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/ui/HubSearch
  */

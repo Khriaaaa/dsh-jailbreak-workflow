@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 顶栏：左边是"我在哪张工作流、存好了没有"，右边是撤销重做、整理、
+ * dsh-jailbreak-workflow — 顶栏：左边是"我在哪张工作流、存好了没有"，右边是撤销重做、整理、
  * 工作流设置、检查结果，以及「预览 / 执行」组。
  *
  * 低频的文件操作（新建、改名、删除、重新加载）都收在工作流名字的下拉里（{@link WorkflowSwitcher}），
@@ -50,7 +50,10 @@ export interface TopBarProps {
   onLocate(nodeId: string): void
   onPreview(): void
   /** 「执行」那一半要的东西。 */
-  launch: Pick<LaunchProps, 'blocked' | 'starting' | 'session' | 'rows' | 'canCreate' | 'onRun'>
+  launch: Pick<
+    LaunchProps,
+    'direct' | 'blocked' | 'starting' | 'session' | 'rows' | 'canCreate' | 'onRun'
+  >
   onSettings(): void
   /** 打开这张工作流的版本。 */
   onVersions(): void
@@ -60,6 +63,8 @@ export interface TopBarProps {
   runs: Runs
   onOpenRun(id: string): void
   onOpenHub(): void
+  /** 插件或官方工作流库有可用更新时，工作流中心图标右上角挂提示点。 */
+  hasUpdates?: boolean
   onOpenWorkflow(name: string): void
   onNewWorkflow(): void
   /** 实例视图里「从磁盘重新加载」。 */
@@ -106,8 +111,11 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
         <span className={css.surface} data-glide-surface="" aria-hidden="true" />
         <button
           type="button"
-          className={cx(ui.btn, ui.icon)}
-          data-tip={t('hub.title')}
+          className={cx(ui.btn, ui.icon, css.versions)}
+          data-tip={
+            props.hasUpdates === true ? `${t('hub.title')} · ${t('upd.badge')}` : t('hub.title')
+          }
+          data-pending={props.hasUpdates === true}
           aria-label={t('hub.title')}
           data-testid="wl-hub-open"
           onClick={props.onOpenHub}
@@ -267,6 +275,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
           <Launch
             t={t}
             empty={view.doc === null || view.doc.nodes.length === 0}
+            direct={props.launch.direct}
             blocked={props.launch.blocked}
             starting={props.launch.starting}
             session={props.launch.session}

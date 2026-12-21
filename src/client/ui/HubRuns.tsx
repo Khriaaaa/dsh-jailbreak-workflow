@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「运行实例」页：和「工作流」页同一种两栏——左边工作区，右边选中那个工作区的实例。
+ * dsh-jailbreak-workflow — 工作流中心「运行实例」页：和「工作流」页同一种两栏——左边工作区，右边选中那个工作区的实例。
  *
  * - 左栏：顶上一条搜索，下面是有实例的工作区（本工作区在最前，其余按最近建实例的时间）；
  *   每项一行名字、一行「几个实例 · 几个进行中」，悬停看完整路径。
@@ -29,6 +29,9 @@ import { cx } from './primitives.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import ui from './ui.module.css'
 
+/** 单页默认挂载条目数：避免数百上千条运行实例或工作区一次渲染卡顿。 */
+const PAGE_SIZE = 80
+
 export function HubRuns(props: {
   t: T
   session: string | undefined
@@ -44,6 +47,7 @@ export function HubRuns(props: {
   const [query, setQuery] = useState('')
   /** 点过的工作区（键）；没点过 = 排在最前的那个。 */
   const [picked, setPicked] = useState<string | null>(null)
+  const [groupLimit, setGroupLimit] = useState(PAGE_SIZE)
 
   // `runs` 每次重绘都是新对象：放进 ref，免得 load 跟着变、effect 跟着重跑。
   const runsRef = useRef(props.runs)
@@ -113,9 +117,16 @@ export function HubRuns(props: {
     if (picked === null && props.sessionsReady && selectedKey !== undefined) setPicked(selectedKey)
   }, [picked, props.sessionsReady, selectedKey])
 
+  const visibleGroups = useMemo(() => {
+    if (groups.length <= groupLimit) return groups
+    const sliced = groups.slice(0, groupLimit)
+    if (selected !== undefined && !sliced.includes(selected)) sliced.push(selected)
+    return sliced
+  }, [groups, groupLimit, selected])
+  const hiddenGroups = Math.max(0, groups.length - visibleGroups.length)
   // 左栏：选中底块滑到选中项，筛选后留下的项滑到新位置、新冒出来的淡入。
   const sideRef = useRef<HTMLElement>(null)
-  const sideLayout = `${selectedKey}|${groups.map((group) => group.workspace.key).join('\n')}`
+  const sideLayout = `${selectedKey}|${visibleGroups.map((group) => group.workspace.key).join('\n')}`
   useFlip(sideRef, sideLayout, { enter: true })
 
   const sessionLabel = (id: string | undefined): { text: string; mine: boolean } => {
@@ -144,18 +155,32 @@ export function HubRuns(props: {
           aria-label={t('hub.workspaces')}
         >
           <ListThumb layout={sideLayout} />
-          {groups.length === 0 ? (
+          {visibleGroups.length === 0 ? (
             <p className={cx(hub.sideEmpty, ui.fade)}>{t('hub.noMatch')}</p>
           ) : (
-            groups.map((group) => (
-              <WorkspaceItem
-                key={group.workspace.key}
-                t={t}
-                group={group}
-                selected={group === selected}
-                onPick={() => setPicked(group.workspace.key)}
-              />
-            ))
+            <>
+              {visibleGroups.map((group) => (
+                <WorkspaceItem
+                  key={group.workspace.key}
+                  t={t}
+                  group={group}
+                  selected={group === selected}
+                  onPick={() => setPicked(group.workspace.key)}
+                />
+              ))}
+              {hiddenGroups > 0 && (
+                <button
+                  type="button"
+                  className={hub.moreBtn}
+                  data-testid="wl-hub-ws-more"
+                  onClick={() => setGroupLimit((n) => n + PAGE_SIZE)}
+                >
+                  {t('hub.showMore')
+                    .replace('{n}', String(Math.min(PAGE_SIZE, hiddenGroups)))
+                    .replace('{left}', String(hiddenGroups))}
+                </button>
+              )}
+            </>
           )}
         </nav>
       </div>
@@ -256,13 +281,16 @@ function WorkspaceRuns(props: {
 }): React.JSX.Element {
   const { t, group, session } = props
   const { workspace } = group
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const visible = useMemo(() => group.items.slice(0, limit), [group.items, limit])
+  const remaining = Math.max(0, group.items.length - visible.length)
   const canMove = (item: InstanceSummary): boolean =>
     session !== undefined && item.session !== session
   // 有能移的行，才给「移到本会话」留位置。
-  const moveSlot = group.items.some(canMove)
+  const moveSlot = visible.some(canMove)
   // 删掉、移走一行之后，下面的行滑上来。
   const boxRef = useRef<HTMLDivElement>(null)
-  useFlip(boxRef, group.items.map((item) => item.id).join('\n'))
+  useFlip(boxRef, visible.map((item) => item.id).join('\n'))
   return (
     <div
       className={cx(hub.wfDetail, hub.pinned, hub.paneIn)}
@@ -290,7 +318,7 @@ function WorkspaceRuns(props: {
         className={cx(hub.box, hub.runBox, hub.scrollBox)}
         data-testid="wl-hub-list"
       >
-        {group.items.map((item, order) => (
+        {visible.map((item, order) => (
           <HubRunRow
             key={item.id}
             t={t}
@@ -305,6 +333,18 @@ function WorkspaceRuns(props: {
             onSetStatus={(to, options) => props.onSetStatus(item, to, options)}
           />
         ))}
+        {remaining > 0 && (
+          <button
+            type="button"
+            className={hub.moreBtn}
+            data-testid="wl-hub-runs-more"
+            onClick={() => setLimit((n) => n + PAGE_SIZE)}
+          >
+            {t('hub.showMore')
+              .replace('{n}', String(Math.min(PAGE_SIZE, remaining)))
+              .replace('{left}', String(remaining))}
+          </button>
+        )}
       </div>
     </div>
   )

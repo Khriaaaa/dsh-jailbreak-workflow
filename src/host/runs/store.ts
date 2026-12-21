@@ -1,10 +1,10 @@
 /**
- * dsh-workflow-lite — 工作流实例：落盘位置与实例索引。
+ * dsh-jailbreak-workflow — 工作流实例：落盘位置与实例索引。
  *
  * 落盘位置：
- * - `<dataDir>/instances.json`：实例索引，全局一份，**只有插件写**（进程内写锁 + 原子写）；
+ * - `<dataDir>/instances.json`：实例索引，全局一份，**只有插件写**（跨进程写锁 + 原子写）；
  * - `<dataDir>/runs/<实例 id>/graph.json`：建实例那一刻的图快照，建立后只读；
- * - **实例目录** `<工作区>/.workflow-lite/runs/<实例 id>/`（拿不到工作区时退到 `<dataDir>/runs/<实例 id>/`）：
+ * - **实例目录** `<工作区>/.jailbreak-workflow/runs/<实例 id>/`（拿不到工作区时退到 `<dataDir>/runs/<实例 id>/`）：
  *   `state.yaml` 状态（插件写：模型经 `state` 动作、用户经画布）、`tasks/` 各步骤的任务描述、
  *   `out/` 默认的产出根目录。早先的实例状态文件在 `runs/<实例 id>.yaml`，索引里记着绝对路径，照旧能读。
  *
@@ -14,19 +14,22 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { mkdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { InstanceRecord } from '../../shared/runState.ts'
 import { EXECUTION_MODES } from '../../shared/types.ts'
 import { ensureDir, readFileText, renamePath, writeFileAtomic } from '../store/atomic.ts'
+import { isStatStable, sha256Text } from '../store/concurrency.ts'
+import { acquireLock } from '../store/ownership.ts'
 
 export const INSTANCES_FILE = 'instances.json'
 export const RUNS_DIR = 'runs'
 /** 工作区里放实例目录的地方（隐藏目录，里面放一个忽略一切的 `.gitignore`）。 */
-export const WORKSPACE_RUNS_DIR = join('.workflow-lite', 'runs')
+export const WORKSPACE_RUNS_DIR = join('.jailbreak-workflow', 'runs')
 /** 实例目录里放任务描述的子目录。 */
 export const TASKS_DIR = 'tasks'
 
-/** 工作区里 `.workflow-lite/` 放一个忽略一切的 `.gitignore`（状态、任务描述、默认产出都不进版本库）。 */
+/** 工作区里 `.jailbreak-workflow/` 放一个忽略一切的 `.gitignore`（状态、任务描述、默认产出都不进版本库）。 */
 export async function ensureWorkspaceIgnore(cwd: string): Promise<void> {
   const file = join(cwd, WORKSPACE_RUNS_DIR, '..', '.gitignore')
   if ((await readFileText(file)) !== null) return
@@ -67,6 +70,21 @@ export function newInstanceId(date: Date = new Date()): string {
   const day = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`
   const time = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
   return `${day}-${time}-${randomBytes(2).toString('hex')}`
+}
+
+/** 由文件系统独占新目录，同一秒内多个客户端碰巧生成相同 id 时重新抽取。 */
+export async function reserveInstance(dataDir: string): Promise<string> {
+  await ensureDir(join(dataDir, RUNS_DIR))
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const id = newInstanceId()
+    try {
+      await mkdir(runDir(dataDir, id), { mode: 0o700 })
+      return id
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    }
+  }
+  throw new Error('暂时无法分配新的工作流实例。')
 }
 
 /** 实例 id 的形状（RPC / 工具入参先过这一道，再拿去拼路径）。 */
@@ -147,14 +165,32 @@ function cloneIndex(index: InstanceIndex): InstanceIndex {
   }
 }
 
+function indexMap(index: InstanceIndex): ReadonlyMap<string, InstanceRecord> {
+  return new Map(index.instances.map((record) => [record.id, record]))
+}
+
+export interface InstanceSnapshot {
+  readonly index: Readonly<InstanceIndex>
+  readonly byId: ReadonlyMap<string, InstanceRecord>
+}
+
+interface CachedIndex {
+  file: string
+  mtimeMs: number
+  size: number
+  hash: string
+  index: InstanceIndex
+  byId: ReadonlyMap<string, InstanceRecord>
+}
+
 /**
- * 实例索引的读写。写一律走 {@link update}：进程内串行（读 → 改 → 原子写），
+ * 实例索引的读写。写一律走 {@link update}：进程内排队、跨进程互斥（读 → 改 → 原子写），
  * 不会有两次修改互相覆盖。
  */
 export class InstanceStore {
   private chain: Promise<unknown> = Promise.resolve()
   private readonly dataDir: () => string
-  private cache: { file: string; text: string; index: InstanceIndex } | null = null
+  private cache: CachedIndex | null = null
 
   constructor(dataDir: () => string) {
     this.dataDir = dataDir
@@ -164,40 +200,85 @@ export class InstanceStore {
     return instancesFile(this.dataDir())
   }
 
-  /** 读索引。文件不在 = 空；解析不了就把它挪到一边（`instances.json.broken-<时间>`）再当空的。 */
-  async read(): Promise<InstanceIndex> {
+  /** 只读视图（零拷贝 + O(1) 按 id 查找），供不改索引的读路径复用。 */
+  async readSnapshot(): Promise<InstanceSnapshot> {
     const file = this.file
+    const info = await stat(file).catch(() => null)
+    if (info === null || !info.isFile()) {
+      this.cache = null
+      const index = emptyIndex()
+      return { index, byId: new Map() }
+    }
+    if (
+      this.cache !== null &&
+      this.cache.file === file &&
+      this.cache.mtimeMs === info.mtimeMs &&
+      this.cache.size === info.size &&
+      isStatStable(info.mtimeMs)
+    ) {
+      return { index: this.cache.index, byId: this.cache.byId }
+    }
     const text = await readFileText(file)
     if (text === null) {
       this.cache = null
-      return emptyIndex()
+      const index = emptyIndex()
+      return { index, byId: new Map() }
     }
-    if (this.cache !== null && this.cache.file === file && this.cache.text === text) {
-      return cloneIndex(this.cache.index)
+    const hash = sha256Text(text)
+    if (this.cache !== null && this.cache.file === file && this.cache.hash === hash) {
+      this.cache.mtimeMs = info.mtimeMs
+      this.cache.size = info.size
+      return { index: this.cache.index, byId: this.cache.byId }
     }
     const index = parseIndex(text)
     if (index !== null) {
-      this.cache = { file, text, index }
-      return cloneIndex(index)
+      const byId = indexMap(index)
+      this.cache = { file, mtimeMs: info.mtimeMs, size: info.size, hash, index, byId }
+      return { index, byId }
     }
     this.cache = null
     await renamePath(file, `${file}.broken-${Date.now()}`).catch(() => {})
-    return emptyIndex()
+    const empty = emptyIndex()
+    return { index: empty, byId: new Map() }
+  }
+
+  /** 读索引。文件不在 = 空；解析不了就把它挪到一边（`instances.json.broken-<时间>`）再当空的。 */
+  async read(): Promise<InstanceIndex> {
+    const snapshot = await this.readSnapshot()
+    return cloneIndex(snapshot.index)
   }
 
   /** 在写锁里读 → 改 → 写回。`change` 返回 `false` 表示没改，不写盘。 */
   update<T>(change: (index: InstanceIndex) => T | Promise<T>): Promise<T> {
     const run = this.chain.then(async () => {
       const file = this.file
-      const index = await this.read()
-      const before = `${JSON.stringify(index, null, 2)}\n`
-      const result = await change(index)
-      const after = `${JSON.stringify(index, null, 2)}\n`
-      if (after !== before) {
-        await writeFileAtomic(file, after)
-        this.cache = { file, text: after, index: cloneIndex(index) }
+      await ensureDir(dirname(file))
+      const release = await acquireLock(dirname(file), 'instances')
+      try {
+        const index = await this.read()
+        const before = `${JSON.stringify(index, null, 2)}\n`
+        const result = await change(index)
+        const after = `${JSON.stringify(index, null, 2)}\n`
+        if (after !== before) {
+          await writeFileAtomic(file, after)
+          const info = await stat(file).catch(() => null)
+          const stored = cloneIndex(index)
+          this.cache =
+            info === null
+              ? null
+              : {
+                  file,
+                  mtimeMs: info.mtimeMs,
+                  size: info.size,
+                  hash: sha256Text(after),
+                  index: stored,
+                  byId: indexMap(stored),
+                }
+        }
+        return result
+      } finally {
+        await release()
       }
-      return result
     })
     this.chain = run.catch(() => {})
     return run

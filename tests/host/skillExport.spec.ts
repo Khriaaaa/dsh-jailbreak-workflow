@@ -218,7 +218,7 @@ describe('导出成 skill', () => {
     expect(body).toContain('确认这些 skill 在本机能加载（不在包里）：`web`。')
     for (const term of DSH_ONLY_TERMS) expect(body).not.toContain(term)
     // 产出根目录原样保留，`{instance}` 由执行者取编号
-    expect(body).toContain('.workflow-lite/runs/{instance}/out/report.md')
+    expect(body).toContain('.jailbreak-workflow/runs/{instance}/out/report.md')
     expect(body).toContain('- **`{instance}`**：这次执行的编号')
     // 输入节点：开始之前先问用户
     expect(body).toContain('. 先问用户下面的问题')

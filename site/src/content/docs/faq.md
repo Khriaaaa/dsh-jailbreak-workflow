@@ -1,11 +1,13 @@
 ---
 title: 常见问题
-description: 安装、执行和设置中常见的问题。
+description: 运行与设置中的常见问题；安装、卸载与回滚见「安装」页。
 ---
 
-## 安装后没有看到「工作流」标签页
+安装失败、标签页不出现、卸载回滚，先看[安装](/dsh-jailbreak-workflow/start/install/)页的失败对照表。这里只收其余问题。
 
-确认 DeepSeek Harness 是 0.2.x，重启它；网页版重新执行 `dsh web` 并刷新页面。
+## 升级后画布打不开或标签页消失
+
+多半是版本与宿主不再匹配（插件只支持 DSH 0.2.x）。`dsh plugin --profile "$env:DSH_PROFILE" list` 查出装了什么版本，再按[安装](/dsh-jailbreak-workflow/start/install/)页回滚到上一版。
 
 ## 工作流很大，模型读不出来
 
@@ -21,7 +23,7 @@ description: 安装、执行和设置中常见的问题。
 
 ## 步骤数超过上限，无法执行
 
-默认上限 400 步。拆分工作流，或在[插件设置](/dsh-jailbreak-workflow/settings/plugin/)调大「单张工作流最多步骤」。
+默认上限 2500 个节点。拆分工作流，或在[插件设置](/dsh-jailbreak-workflow/settings/plugin/)调大「单张工作流最多步骤」。
 
 ## 修改插件设置后没有生效
 
@@ -34,6 +36,10 @@ description: 安装、执行和设置中常见的问题。
 ## 「通过」「未通过」的连线没有按预期走
 
 这两种条件要求上游在回复末尾给出判定。内置「审查」步骤已包含，自己写的步骤要在提示词里写明，见[连线与条件](/dsh-jailbreak-workflow/editing/steps/#连线)。
+
+## 工作流跑一半停了
+
+看会话里的最后一轮输出与「运行状态」记录，确认是模型中断还是校验不过；有 `iteration_state.md` 时按其中的轮次上限判断该补跑还是收敛。
 
 ## 展示卡显示「文件太大，画布上放不下」
 

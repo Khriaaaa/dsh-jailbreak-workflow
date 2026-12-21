@@ -17,15 +17,17 @@ import {
   renderError,
   renderSuccess,
   type ToolErrorValue,
-  DESCRIPTION as WORKFLOW_LITE_DESCRIPTION,
-  PARAMETERS as WORKFLOW_LITE_PARAMETERS,
-  type WorkflowLiteArgs,
+  DESCRIPTION as WORKFLOW_TOOL_DESCRIPTION,
+  PARAMETERS as WORKFLOW_TOOL_PARAMETERS,
+  type WorkflowToolArgs,
 } from '../host/tool/handler.ts'
 import { pluginVersion } from '../host/version.ts'
 import { TOOL_NAME } from '../shared/types.ts'
+import { startCanvasServer } from './canvasServer.ts'
 import type { UniversalRuntime } from './runtime.ts'
 import { renderStudioHtml } from './studioHtml.ts'
 import { type RunningStudioServer, startStudioServer } from './studioServer.ts'
+import { desktopTrace } from './trace.ts'
 
 export const MCP_APP_RESOURCE_URI = 'ui://dsh-workflow/studio.html'
 export const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app'
@@ -69,10 +71,10 @@ function toJsonSchema(node: unknown): Record<string, unknown> {
   return out
 }
 
-function workflowLiteInputSchema(): Record<string, unknown> {
+function workflowToolInputSchema(): Record<string, unknown> {
   const properties: Record<string, unknown> = {}
   const required: string[] = []
-  for (const [key, spec] of Object.entries(WORKFLOW_LITE_PARAMETERS)) {
+  for (const [key, spec] of Object.entries(WORKFLOW_TOOL_PARAMETERS)) {
     properties[key] = toJsonSchema(spec)
     if ('required' in spec && spec.required === true) {
       required.push(key)
@@ -103,6 +105,7 @@ export function createUniversalMcpHandler(
   options: McpServerOptions = {},
 ): UniversalMcpHandler {
   let studio: RunningStudioServer | null = null
+  let canvas: ReturnType<typeof startCanvasServer> | undefined
 
   async function ensureStudio(): Promise<RunningStudioServer | null> {
     if (options.disableLocalHttp) return null
@@ -117,14 +120,37 @@ export function createUniversalMcpHandler(
   const tools = [
     {
       name: TOOL_NAME,
-      description: WORKFLOW_LITE_DESCRIPTION,
-      inputSchema: workflowLiteInputSchema(),
+      description: WORKFLOW_TOOL_DESCRIPTION,
+      inputSchema: workflowToolInputSchema(),
+    },
+    {
+      name: 'workflow_canvas',
+      title: 'Workflow canvas',
+      description:
+        'Open the local product canvas with per-step models, accounts, run progress and call history. Show the returned URL to the user. Configure credentials only in the canvas.',
+      inputSchema: {
+        type: 'object',
+        properties: { workflow: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'workflow_trace',
+      title: 'Workflow progress and results',
+      description:
+        'Inspect a direct model run by instance ID. Returns progress, usage, current step and result. Pass a zero-based call index for history. Does not start or repeat a run.',
+      inputSchema: {
+        type: 'object',
+        properties: { instance: { type: 'string' }, index: { type: 'integer', minimum: 0 } },
+        required: ['instance'],
+        additionalProperties: false,
+      },
     },
     {
       name: 'workflow_studio',
       title: 'Workflow Studio',
       description:
-        'Open the interactive visual Workflow Studio (renders natively in Antigravity Side Pane / Sidebar, and starts a live local Web Studio URL for Claude Code, OpenAI Codex, Grok, and browsers). Pass an optional workflow name to focus on.',
+        'Legacy Studio preview. For real step model setup, execution and progress, use workflow_canvas. This preview renders natively in Antigravity Side Pane / Sidebar, and starts a live local Web Studio URL for Claude Code, OpenAI Codex, Grok, and browsers. Pass an optional workflow name to focus on.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -147,15 +173,15 @@ export function createUniversalMcpHandler(
     },
     {
       name: 'workflow_import_pack',
-      title: 'Import .wflite.zip Workflow Pack',
+      title: 'Import Workflow Pack (.wf.zip)',
       description:
-        'Import a `.wflite.zip` workflow pack (e.g. from Minglink/dsh-workflows) into the shared workflow store and install its bundled Skills into `~/.agents/skills`.',
+        'Import a `.wf.zip` (or legacy `.jbwf.zip`) workflow pack into the shared workflow store and install its bundled Skills into `~/.agents/skills`.',
       inputSchema: {
         type: 'object',
         properties: {
           path: {
             type: 'string',
-            description: 'Path to the `.wflite.zip` file on disk.',
+            description: 'Path to the `.wf.zip` workflow pack file on disk.',
           },
           name: {
             type: 'string',
@@ -221,6 +247,42 @@ export function createUniversalMcpHandler(
         additionalProperties: false,
       },
     },
+    {
+      name: 'workflow_check_updates',
+      title: 'Check Plugin & Workflow Catalog Updates',
+      description:
+        'Check GitHub Releases for a newer plugin version and compare a configured workflow catalog against local versions. Optionally pass `installPack` or `installAll: true` to download, SHA-256 verify, and non-destructively merge/install configured packs.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          force: {
+            type: 'boolean',
+            description: 'Bypass 6-hour local update cache and query upstream directly.',
+          },
+          installPack: {
+            type: 'string',
+            description:
+              'Optional configured pack name from catalog.json to download, SHA-256 verify, and install/update.',
+          },
+          installAll: {
+            type: 'boolean',
+            description:
+              'When true, download and non-destructively update all installed official packs that have newer versions (combine with includeNew to install all packs from Minglink/dsh-workflows).',
+          },
+          includeNew: {
+            type: 'boolean',
+            description:
+              'When combined with installAll: true, also install not-yet-installed packs from Minglink/dsh-workflows.',
+          },
+          overwriteSkills: {
+            type: 'boolean',
+            description:
+              'Overwrite conflicting bundled skills during pack install (default: false).',
+          },
+        },
+        additionalProperties: false,
+      },
+    },
   ]
 
   const resources = [
@@ -241,7 +303,7 @@ export function createUniversalMcpHandler(
     await runtime.ensureReady()
 
     if (name === TOOL_NAME) {
-      const value = await runtime.callTool(args as unknown as WorkflowLiteArgs)
+      const value = await runtime.callTool(args as unknown as WorkflowToolArgs)
       const isErr = typeof value === 'object' && value !== null && 'error' in value
       const block = isErr ? renderError(value as ToolErrorValue) : renderSuccess(value)
       return {
@@ -251,6 +313,42 @@ export function createUniversalMcpHandler(
       }
     }
 
+    if (name === 'workflow_canvas') {
+      if (options.disableLocalHttp)
+        return { isError: true, content: [{ type: 'text', text: 'Local HTTP is disabled.' }] }
+      canvas ??= startCanvasServer(runtime).catch((error) => {
+        canvas = undefined
+        throw error
+      })
+      const url = new URL((await canvas).url)
+      if (typeof args.workflow === 'string' && args.workflow)
+        url.searchParams.set('workflow', args.workflow)
+      return { content: [{ type: 'text', text: url.href }], structuredContent: { url: url.href } }
+    }
+    if (name === 'workflow_trace') {
+      const trace =
+        typeof args.instance === 'string'
+          ? await runtime.runs.models?.trace(
+              args.instance,
+              typeof args.index === 'number' ? args.index : undefined,
+            )
+          : null
+      if (!trace || (args.index !== undefined && args.index !== trace.index))
+        return { isError: true, content: [{ type: 'text', text: 'Run or call not found.' }] }
+      const result = desktopTrace(String(args.instance), trace)
+      const text = JSON.stringify(result)
+      if (Buffer.byteLength(text) > runtime.maxResultBytes)
+        return {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: 'Result exceeds the response limit. Open workflow_canvas to view the full call.',
+            },
+          ],
+        }
+      return { content: [{ type: 'text', text }], structuredContent: result }
+    }
     if (name === 'workflow_studio') {
       const targetWf =
         typeof args.workflow === 'string' && args.workflow.trim() !== ''
@@ -280,7 +378,9 @@ export function createUniversalMcpHandler(
         ...(studioUrl ? [`Live Web Canvas: ${studioUrl}`] : []),
         ...(focusName
           ? [`Focused workflow: ${focusName}`]
-          : ['No workflows yet — use workflow_import_pack or workflow_lite(action="create").']),
+          : [
+              'No workflows yet — use workflow_import_pack or jailbreak_workflow(action="create").',
+            ]),
       ]
       return {
         content: [{ type: 'text', text: lines.join('\n') }],
@@ -374,6 +474,83 @@ export function createUniversalMcpHandler(
       }
     }
 
+    if (name === 'workflow_check_updates') {
+      const force = args.force === true
+      const overwriteSkills = args.overwriteSkills === true
+      const installPack =
+        typeof args.installPack === 'string' && args.installPack.trim() !== ''
+          ? args.installPack.trim()
+          : undefined
+
+      if (installPack !== undefined) {
+        const res = await runtime.installOfficialPack({
+          name: installPack,
+          overwriteSkills,
+        })
+        if (!res.ok) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: `[${res.error.code}] ${res.error.message}` }],
+          }
+        }
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `${res.result.mode === 'merge' ? 'Updated' : 'Installed'} configured workflow pack "${res.result.name}" to v${res.result.version} (SHA-256 verified: ${res.result.sha256.slice(0, 12)}...).`,
+            },
+          ],
+          structuredContent: res.result,
+        }
+      }
+
+      const status = await runtime.checkUpdates({ force })
+      if (args.installAll === true) {
+        const includeNew = args.includeNew === true
+        const targets = status.packs.filter(
+          (p) => p.status === 'update_available' || (includeNew && p.status === 'not_installed'),
+        )
+        const applied = []
+        const failed = []
+        for (const pack of targets) {
+          const res = await runtime.installOfficialPack({
+            name: pack.name,
+            overwriteSkills,
+          })
+          if (res.ok) applied.push(res.result)
+          else failed.push({ name: pack.name, error: res.error })
+        }
+        const refreshed = await runtime.checkUpdates({ force: false })
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                targets.length === 0
+                  ? 'All installed configured workflow packs are already up to date.'
+                  : `Updated ${applied.length}/${targets.length} configured workflow pack(s).${failed.length > 0 ? ` Failed: ${failed.map((f) => `${f.name} (${f.error.message})`).join(', ')}` : ''}`,
+            },
+          ],
+          structuredContent: { applied, failed, status: refreshed },
+          ...(failed.length > 0 ? { isError: true } : {}),
+        }
+      }
+
+      const lines = [
+        `Plugin: v${status.currentVersion}${status.plugin?.updateAvailable === true ? ` -> v${status.plugin.latestVersion} available (${status.plugin.releaseUrl})` : ' (up to date)'}`,
+        `Official packs (${status.packs.length} total): ${status.updatablePackCount} updatable, ${status.newPackCount} not installed.`,
+        ...status.packs.map(
+          (p) =>
+            `- ${p.name}: ${p.status} (local: ${p.localVersion === null ? 'none' : `v${p.localVersion}`}, remote: v${p.version})`,
+        ),
+        ...(status.error !== undefined ? [`Warning: ${status.error}`] : []),
+      ]
+      return {
+        content: [{ type: 'text', text: lines.join('\n') }],
+        structuredContent: status,
+      }
+    }
+
     throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32601 })
   }
 
@@ -438,19 +615,15 @@ export function createUniversalMcpHandler(
               }
             }
             const running = await ensureStudio()
-            const listed = await runtime.repository.list()
-            const runs = await runtime.runs.list(undefined, true)
-            const workflows = await Promise.all(
-              listed.workflows.map(async (item) => {
-                const loadedItem = await runtime.repository.load(item.name)
-                return {
-                  ...item,
-                  nodeCount: loadedItem.document?.nodes.length ?? 0,
-                  edgeCount: loadedItem.document?.edges.length ?? 0,
-                }
-              }),
-            )
-            const pref = workflows.find((w) => w.name === '破甲制作') ?? workflows[0]
+            const [listed, runs] = await Promise.all([
+              runtime.repository.list(),
+              runtime.runs.list(undefined, true),
+            ])
+            const workflows = listed.workflows.map((item) => ({
+              ...item,
+              edgeCount: item.edgeCount ?? 0,
+            }))
+            const pref = workflows[0]
             const loaded = pref ? await runtime.repository.load(pref.name) : null
             const html = renderStudioHtml({
               mode: 'mcp-app',
@@ -505,6 +678,11 @@ export function createUniversalMcpHandler(
     },
 
     async dispose(): Promise<void> {
+      runtime.runs.models?.dispose()
+      if (canvas) {
+        await (await canvas).close()
+        canvas = undefined
+      }
       if (studio !== null) {
         await studio.close()
         studio = null

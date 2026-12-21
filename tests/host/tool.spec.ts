@@ -11,17 +11,17 @@ import {
   reportProblems,
 } from '../../src/host/store/repository.ts'
 import {
-  createWorkflowLiteHandler,
+  createWorkflowToolHandler,
   PARAMETERS,
   type ToolExecView,
-  type WorkflowLiteArgs,
+  type WorkflowToolArgs,
 } from '../../src/host/tool/tool.ts'
 import { ACTIONS, TOOL_NAME } from '../../src/shared/types.ts'
 import { validateDocument } from '../../src/shared/validate.ts'
 
 let dataDir: string
 let repository: Repository
-let run: (args: WorkflowLiteArgs, exec?: ToolExecView) => Promise<JsonValue>
+let run: (args: WorkflowToolArgs, exec?: ToolExecView) => Promise<JsonValue>
 
 const EXEC: ToolExecView = { agent: { session: { header: { cwd: 'D:\\repo' } } } }
 
@@ -39,13 +39,13 @@ function errorCode(value: JsonValue): string | undefined {
 }
 
 beforeEach(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), 'workflow-lite-tool-'))
+  dataDir = await mkdtemp(join(tmpdir(), 'jailbreak-workflow-tool-'))
   repository = createRepository({
     dataDir,
     validate: (document, workflow) =>
       reportProblems(validateDocument(document, { workflowName: workflow, maxNodes: 200 })),
   })
-  run = createWorkflowLiteHandler({
+  run = createWorkflowToolHandler({
     repository,
     dataDir: () => dataDir,
     maxResultBytes: () => 262_144,
@@ -56,7 +56,7 @@ afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true })
 })
 
-describe('workflow_lite —— 参数 schema 能编成合法的 JSON Schema（DSH 读的就是它）', () => {
+describe('jailbreak_workflow —— 参数 schema 能编成合法的 JSON Schema（DSH 读的就是它）', () => {
   it('编译不抛错，且 action 枚举与 ACTIONS 一致、只有 action 必填', () => {
     const schema = parameterSchemaSpecToJsonSchema(PARAMETERS)
     const action = schema.properties?.action
@@ -66,12 +66,12 @@ describe('workflow_lite —— 参数 schema 能编成合法的 JSON Schema（DS
   })
 
   it('工具名不与 DSH 内置的 `workflow` 工具相撞', () => {
-    expect(TOOL_NAME).toBe('workflow_lite')
+    expect(TOOL_NAME).toBe('jailbreak_workflow')
     expect(TOOL_NAME).not.toBe('workflow')
   })
 })
 
-describe('workflow_lite —— 参数校验与错误码', () => {
+describe('jailbreak_workflow —— 参数校验与错误码', () => {
   it('需要 workflow 的 action 缺 workflow → invalid_args', async () => {
     for (const action of ['read', 'compile', 'create', 'write_node', 'delete_workflow'] as const) {
       const result = await run({ action })
@@ -123,7 +123,7 @@ describe('workflow_lite —— 参数校验与错误码', () => {
   })
 
   it('超过 maxResultBytes → 报错而不截断', async () => {
-    const small = createWorkflowLiteHandler({
+    const small = createWorkflowToolHandler({
       repository,
       dataDir: () => dataDir,
       maxResultBytes: () => 64,
@@ -138,7 +138,7 @@ describe('workflow_lite —— 参数校验与错误码', () => {
   })
 })
 
-describe('workflow_lite —— 正常路径', () => {
+describe('jailbreak_workflow —— 正常路径', () => {
   it('create → write_node → connect → read 闭环', async () => {
     expect(record(await run({ action: 'create', workflow: 'code-review' })).changed).toBeDefined()
 
@@ -318,7 +318,7 @@ describe('workflow_lite —— 正常路径', () => {
   })
 })
 
-describe('workflow_lite —— configure（工作流设置）', () => {
+describe('jailbreak_workflow —— configure（工作流设置）', () => {
   it('改根目录与执行方式 → read 带回设置、compile 用上它们', async () => {
     await run({ action: 'create', workflow: 'cfg' })
     await run({ action: 'write_node', workflow: 'cfg', node: 'a', content: '做事', output: 'a.md' })
@@ -386,7 +386,7 @@ describe('工作流设置的校验', () => {
   })
 })
 
-describe('workflow_lite —— 文件节点与交接', () => {
+describe('jailbreak_workflow —— 文件节点与交接', () => {
   it('write_file 建文件节点；connect 连写（update）与读；步骤间的线可附交接说明或只管先后', async () => {
     await run({ action: 'create', workflow: 'h' })
     await run({
@@ -433,7 +433,9 @@ describe('workflow_lite —— 文件节点与交接', () => {
     const compiled = record(await run({ action: 'compile', workflow: 'h' }, EXEC))
     const plan = String(compiled.plan)
     // 没配产出根目录：默认落在实例自己的 out 下（这里没装实例服务，实例 id 处留着 {instance}）。
-    expect(plan).toContain('- `res-issues`：文件 `.workflow-lite/runs/{instance}/out/issues.md`\n')
+    expect(plan).toContain(
+      '- `res-issues`：文件 `.jailbreak-workflow/runs/{instance}/out/issues.md`\n',
+    )
     expect(plan).toContain('| fix | review | — | res-issues（更新） |')
     // 文件的说明不进计划，附在写它的步骤的任务描述里。
     expect(plan).not.toContain('问题清单，修好打钩')
@@ -606,7 +608,7 @@ describe('资源节点的校验', () => {
   })
 })
 
-describe('workflow_lite —— 输入节点', () => {
+describe('jailbreak_workflow —— 输入节点', () => {
   async function build(): Promise<void> {
     await run({ action: 'create', workflow: 'g' })
     await run({ action: 'write_node', workflow: 'g', node: 'scan', content: '扫一遍' })
@@ -706,7 +708,7 @@ describe('workflow_lite —— 输入节点', () => {
   })
 })
 
-describe('workflow_lite —— 记忆', () => {
+describe('jailbreak_workflow —— 记忆', () => {
   /** `scan → review` 两步的图。 */
   async function twoSteps(workflow: string): Promise<void> {
     await run({ action: 'create', workflow })
@@ -839,7 +841,7 @@ describe('workflow_lite —— 记忆', () => {
   })
 })
 
-describe('workflow_lite —— 画布展示（display）', () => {
+describe('jailbreak_workflow —— 画布展示（display）', () => {
   /** 读一个资源的 view（图里没有就是 undefined）。 */
   async function viewOf(workflow: string, id: string): Promise<unknown> {
     const load = await repository.load(workflow)

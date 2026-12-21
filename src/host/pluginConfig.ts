@@ -1,12 +1,12 @@
 /**
- * dsh-workflow-lite — 工作流中心「设置」页的后端：经 DSH 的设置服务（`ctx.settings`）读写本插件自己那一行配置。
+ * dsh-jailbreak-workflow — 工作流中心「设置」页的后端：经 DSH 的设置服务（`ctx.settings`）读写本插件自己那一行配置。
  *
  * - 只露 {@link PLUGIN_CONFIG_KEYS} 那几项；接线细节（路由通道这类）不在这份 schema 里，也就不给人改。
  * - 写入走设置服务的路径编辑（`mutate`）：它按完整 Config 校验、落进当前 profile 的 patch、
  *   就地更新运行中的活配置；带修订号，别人先改过就拒绝，不悄悄覆盖。
  * - 设置服务不在（精简的 profile）时只读：页面照样显示现值，告诉人这里改不了。
  *
- * 本插件在 profile 里那一行的 id 通常就是 `workflow-lite`（`cordis.patch.yml` 里写的）；
+ * 本插件在 profile 里那一行的 id 通常就是 `jailbreak-workflow`（`cordis.patch.yml` 里写的）；
  * 有人手动换了 id 时，退回去找「字段正好是这几项」的那一行。
  *
  * @module @minglink/dsh-jailbreak-workflow/host/pluginConfig
@@ -17,8 +17,8 @@ import {
   type PluginConfigKey,
   type PluginConfigValues,
   type PluginConfigView,
+  WORKFLOW_ROW_ID,
 } from '../shared/wire.ts'
-import { WORKFLOW_LITE_ROW_ID } from './config.ts'
 
 /** 用到的那一小截设置服务（`@deepseek-ai/dsh-settings` 的 `SettingsForms`）。 */
 export interface SettingsPort {
@@ -112,7 +112,7 @@ export async function writePluginConfig(
 
 /** 本插件那一行：id 对得上就是它；否则找字段正好是这几项的唯一一行。 */
 function ownRow(rows: readonly SettingsRow[]): SettingsRow | undefined {
-  const named = rows.find((row) => row.ns === WORKFLOW_LITE_ROW_ID)
+  const named = rows.find((row) => row.ns === WORKFLOW_ROW_ID)
   if (named !== undefined) return named
   const shaped = rows.filter((row) => {
     const value = asRecord(row.value)
@@ -127,6 +127,8 @@ function checkValue(key: PluginConfigKey, value: unknown): string | null {
       return typeof value === 'string' && value.trim() !== '' ? null : '数据目录不能为空'
     case 'installSkill':
       return typeof value === 'boolean' ? null : 'installSkill 要是开或关'
+    case 'checkUpdates':
+      return typeof value === 'boolean' ? null : 'checkUpdates 要是开或关'
     case 'maxNodes':
       return isInt(value, 1) ? null : '步骤数上限至少是 1'
     case 'saveDebounceMs':

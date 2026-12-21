@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「设置」页的状态：读插件设置、在草稿上改、一次保存。
+ * dsh-jailbreak-workflow — 工作流中心「设置」页的状态：读插件设置、在草稿上改、一次保存。
  *
  * - 输入框里的数字先按文字存（打字途中可以是空的），保存时才换成数；「读取上限」给人看 KB，存的是字节。
  * - 保存时只送改了的几项：改回默认值的发「恢复」（删掉 profile 里那一项），其余发「设成」。
@@ -17,7 +17,7 @@ import {
   RESTART_CONFIG_KEYS,
 } from '../../shared/wire.ts'
 import type { LocaleKey, T } from '../i18n.ts'
-import { errorCode, errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorCode, errorMessage, type WorkflowRpc } from '../rpc.ts'
 
 /** 草稿：文字框里的原样。 */
 export interface ConfigDraft {
@@ -27,6 +27,7 @@ export interface ConfigDraft {
   /** 以 KB 计。 */
   maxResultBytes: string
   installSkill: boolean
+  checkUpdates: boolean
 }
 
 export type ConfigErrors = Partial<Record<PluginConfigKey, string>>
@@ -61,6 +62,7 @@ export function toDraft(values: PluginConfigValues): ConfigDraft {
     saveDebounceMs: String(values.saveDebounceMs),
     maxResultBytes: String(Math.round(values.maxResultBytes / 1024)),
     installSkill: values.installSkill,
+    checkUpdates: values.checkUpdates,
   }
 }
 
@@ -74,7 +76,11 @@ export function fromDraft(
   t: T,
 ): { values: PluginConfigValues; errors: ConfigErrors } {
   const errors: ConfigErrors = {}
-  const values: PluginConfigValues = { ...saved, installSkill: draft.installSkill }
+  const values: PluginConfigValues = {
+    ...saved,
+    installSkill: draft.installSkill,
+    checkUpdates: draft.checkUpdates,
+  }
   const dataDir = draft.dataDir.trim()
   if (dataDir === '') errors.dataDir = t('cfg.required')
   else values.dataDir = dataDir
@@ -99,11 +105,7 @@ export function fromDraft(
   return { values, errors }
 }
 
-export function usePluginConfig(
-  rpc: WorkflowLiteRpc,
-  t: T,
-  onSaved: () => void,
-): PluginConfigState {
+export function usePluginConfig(rpc: WorkflowRpc, t: T, onSaved: () => void): PluginConfigState {
   const [view, setView] = useState<PluginConfigView | null>(null)
   const [draft, setDraft] = useState<ConfigDraft | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -227,4 +229,5 @@ export const LABEL = {
   saveDebounceMs: 'cfg.saveDebounce',
   maxResultBytes: 'cfg.maxResult',
   installSkill: 'cfg.skill',
+  checkUpdates: 'cfg.checkUpdates',
 } as const satisfies Record<PluginConfigKey, LocaleKey>

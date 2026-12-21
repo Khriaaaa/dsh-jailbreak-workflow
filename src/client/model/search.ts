@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 列表搜索：空格隔开的几个词都要在给出的文字里出现（不分大小写）。
+ * dsh-jailbreak-workflow — 列表搜索：空格隔开的几个词都要在给出的文字里出现（不分大小写）。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/model/search
  */

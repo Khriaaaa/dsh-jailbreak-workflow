@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流实例视图。
+ * dsh-jailbreak-workflow — 工作流实例视图。
  *
  * 和模板是同一张图、同一套画布：每张步骤卡挂上运行状态，走过的线亮、没走过的淡。
  * 状态和图都能改，而且要顺手——卡片上的状态小标一点就改状态，右栏就地改字段；图和模板里一样拖、连、加、删，
@@ -13,7 +13,7 @@
  */
 
 import { useReactFlow } from '@xyflow/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GraphAnalysis } from '../../shared/graph.ts'
 import { analyzeGraph } from '../../shared/graph.ts'
 import type { MemoryEntry } from '../../shared/memoryLib.ts'
@@ -65,7 +65,7 @@ import {
   withDraftLog,
 } from '../model/runDraft.ts'
 import { lockedSteps } from '../model/runGraph.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 import {
   type AddRequest,
   Canvas,
@@ -107,7 +107,7 @@ import ui from './ui.module.css'
 
 export interface RunViewProps {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   session: string | undefined
   id: string
   runs: Runs
@@ -122,6 +122,14 @@ export interface RunViewProps {
   onSaveTemplate(name: string, data: NodeData): Promise<boolean>
   narrow: boolean
   inspectorW: number
+  consoleInset: number
+  tracking?: {
+    run: string
+    status: 'running' | 'done' | 'failed' | 'cancelled'
+    step?: string
+    progress?: { done: number; total: number }
+    live?: { id: string; round: number; done: boolean; parents: { step: string; round: number }[] }
+  }
   /** 右栏开着没有（点画布空白处收起，顶栏的开关再打开）。 */
   panelOpen: boolean
   onPanel(open: boolean): void
@@ -328,7 +336,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
     return set
   }, [current.draft, graph.changes])
   const showPanel = panelOpen && !narrow
-  const insets = { left: 0, right: showPanel ? inspectorW + GAP : 0 }
+  const insets = { left: 0, right: props.consoleInset }
   const select = graph.select
   /** 收起右栏：和模板里一样，连选中一起放掉。 */
   const closePanel = useCallback((): void => {
@@ -336,6 +344,34 @@ export function RunView(props: RunViewProps): React.JSX.Element {
     onPanel(false)
   }, [onPanel, select])
   const insetRight = insets.right
+  const [settledRun, setSettledRun] = useState<string>()
+  const focusStep = props.tracking?.step
+  // 等初始视角摆好。只移动视口，不改变选中项，也不打断正在检查草稿的用户。
+  useLayoutEffect(() => {
+    if (!focusStep || settledRun !== id || !doc || selection || panelOpen) return
+    const node = findNode(doc, focusStep)
+    const canvas = canvasRef.current
+    if (!node || !canvas) return
+    const viewport = flow.getViewport()
+    const width = canvas.clientWidth - insetRight
+    const height = canvas.clientHeight
+    const x = viewport.x + node.position.x * viewport.zoom
+    const y = viewport.y + node.position.y * viewport.zoom
+    if (
+      x >= GAP &&
+      x + NODE_W * viewport.zoom < width - GAP &&
+      y >= 72 &&
+      y + NODE_H * viewport.zoom < height - 60
+    )
+      return
+    const zoom = Math.max(viewport.zoom, Math.min(0.9, (width - 2 * GAP) / NODE_W))
+    expectCanvasMove()
+    void flow.setCenter(
+      node.position.x + NODE_W / 2 + insetRight / (2 * zoom),
+      node.position.y + NODE_H / 2,
+      { zoom, duration: 0 },
+    )
+  }, [focusStep, settledRun, id, doc, selection, panelOpen, flow, insetRight])
 
   /** 执行位置：最后执行的、接下来要做的步骤（画布上的小标、右栏总览共用；草稿改动当作已存）。 */
   const draft = current.draft
@@ -349,6 +385,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
 
   /** 上一次算出来的「走过的线」：内容没变就沿用同一个 Set（见 `decor`）。 */
   const takenRef = useRef<Set<string> | null>(null)
+  const live = props.tracking?.live
   const decor = useMemo<RunDecor | undefined>(() => {
     if (doc === null) return undefined
     /** 上一次算出来的「走过的线」：内容一样就交回同一个 Set，画布的连线缓存才不用整批重建。 */
@@ -399,10 +436,25 @@ export function RunView(props: RunViewProps): React.JSX.Element {
     const nodes: Record<string, RunNodeDecor> = {}
     for (const [nodeId, node] of Object.entries(shown.nodes)) {
       nodes[nodeId] = {
-        status: node.status,
+        status: live && node.status === 'running' && nodeId !== live.id ? 'done' : node.status,
         round: node.round ?? 0,
         edited: edited.has(nodeId),
-        mark: marks.get(nodeId),
+        mark: live ? undefined : marks.get(nodeId),
+      }
+    }
+    // 千步图的状态快照会合并写入，当前请求及直接上游以同一份调用记录为准。
+    if (live) {
+      for (const parent of live.parents)
+        nodes[parent.step] = {
+          status: 'done',
+          round: parent.round,
+          edited: edited.has(parent.step),
+          mark: 'last',
+        }
+      nodes[live.id] = {
+        status: live.done ? 'done' : 'running',
+        round: live.round,
+        edited: edited.has(live.id),
       }
     }
     return {
@@ -411,7 +463,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
       files: current.view?.files ?? {},
       onStatus,
     }
-  }, [doc, shown, cursor, edited, current.view?.files, insetRight, fresh, current.flash, t])
+  }, [doc, shown, cursor, edited, current.view?.files, insetRight, fresh, current.flash, t, live])
 
   const fitAll = useCallback((): void => {
     void flow.fitView({
@@ -743,7 +795,10 @@ export function RunView(props: RunViewProps): React.JSX.Element {
             onRequestAdd={requestAdd}
             onDropSource={dropSource}
             onStarter={noop}
-            {...(props.onSettled === undefined ? {} : { onSettled: props.onSettled })}
+            onSettled={() => {
+              setSettledRun(held.key === `run:${id}` ? id : undefined)
+              props.onSettled?.()
+            }}
             focusFile={focusFile}
             onFocusFile={setFocusFile}
             {...(props.memories === undefined ? {} : { memories: props.memories })}
@@ -956,7 +1011,7 @@ export function RunView(props: RunViewProps): React.JSX.Element {
 
 function RunPanel(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   instance: string
   current: Run
   doc: WorkflowDocument

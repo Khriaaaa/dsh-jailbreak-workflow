@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 主机路径拆成面包屑（选择文件 / 文件夹时的路径栏）。
+ * dsh-jailbreak-workflow — 主机路径拆成面包屑（选择文件 / 文件夹时的路径栏）。
  *
  * 只认分隔符已统一成 `/` 的绝对路径（`host/list` 回的就是这种）：
  * `C:/Users/me` → `C:`、`Users`、`me`；`/home/me` → `/`、`home`、`me`；`//server/share/x` → `//server/share`、`x`。

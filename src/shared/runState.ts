@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 运行状态：格式、校验、初始状态与派生量。
+ * dsh-jailbreak-workflow — 运行状态：格式、校验、初始状态与派生量。
  *
  * 一个工作流实例一份 YAML 状态文件，执行期间由主 agent 维护。本模块**只处理解析后的普通对象**，不碰 YAML、不碰磁盘：
  * host（建实例、画布显示）、随 skill 分发的校验脚本、单测三边共用同一套规则。
@@ -248,6 +248,9 @@ export function validateRunState(
   if (status === undefined) issue('status', `缺失或不认识；${choices(RUN_STATUSES)}`)
   checkTime(value.updatedAt, 'updatedAt', true, issue)
   if (value.note !== undefined && typeof value.note !== 'string') issue('note', '必须是文字')
+  const stepSet = facts === undefined ? null : new Set(facts.steps)
+  const stepLowerSet =
+    facts === undefined ? null : new Set(facts.steps.map((step) => step.toLowerCase()))
   let next: string[] | undefined
   if (value.next !== undefined) {
     const ids = Array.isArray(value.next) ? value.next.map(scalarText) : undefined
@@ -256,8 +259,7 @@ export function validateRunState(
     } else {
       next = ids as string[]
       for (const item of next) {
-        if (facts !== undefined && !facts.steps.includes(item))
-          issue('next', `图里没有步骤 ${item}`)
+        if (stepSet !== null && !stepSet.has(item)) issue('next', `图里没有步骤 ${item}`)
       }
     }
   }
@@ -272,11 +274,17 @@ export function validateRunState(
       const node = checkNode(raw, `nodes.${id}`, verdicts, issues)
       if (node !== null) nodes[id] = node
     }
-    if (facts !== undefined) {
+    if (facts !== undefined && stepLowerSet !== null) {
       const present = Object.keys(value.nodes)
+      const presentSet = new Set(present)
+      const presentByLower = new Map<string, string>()
+      for (const key of present) {
+        const lower = key.toLowerCase()
+        if (!presentByLower.has(lower)) presentByLower.set(lower, key)
+      }
       for (const id of facts.steps) {
-        if (!present.includes(id)) {
-          const near = present.find((key) => key.toLowerCase() === id.toLowerCase())
+        if (!presentSet.has(id)) {
+          const near = presentByLower.get(id.toLowerCase())
           issue(
             `nodes.${id}`,
             near === undefined
@@ -287,7 +295,7 @@ export function validateRunState(
       }
       for (const id of present) {
         // 只差大小写的已经在上面那条里说了。
-        if (!facts.steps.some((step) => step.toLowerCase() === id.toLowerCase())) {
+        if (!stepLowerSet.has(id.toLowerCase())) {
           issue(`nodes.${id}`, '图里没有这个步骤（文件节点不用写进 nodes）')
         }
       }
@@ -306,7 +314,7 @@ export function validateRunState(
     issue('log', '缺失，或不是列表（没有事件时写 `log: []`）')
   } else {
     value.log.forEach((raw, index) => {
-      const entry = checkLog(raw, `log[${index}]`, facts, issues)
+      const entry = checkLog(raw, `log[${index}]`, stepSet, issues)
       if (entry !== null) log.push(entry)
     })
   }
@@ -424,7 +432,7 @@ function checkNode(
 function checkLog(
   raw: unknown,
   path: string,
-  facts: RunGraphFacts | undefined,
+  stepSet: ReadonlySet<string> | null,
   issues: RunStateIssue[],
 ): RunLogEntry | null {
   const issue = reporter(issues)
@@ -443,7 +451,7 @@ function checkLog(
   if (event === undefined) issue(`${path}.event`, `缺失或不认识；${choices(LOG_EVENTS)}`)
   const node = raw.node === undefined ? undefined : scalarText(raw.node)
   if (raw.node !== undefined && node === undefined) issue(`${path}.node`, '必须是步骤 id')
-  if (node !== undefined && facts !== undefined && !facts.steps.includes(node)) {
+  if (node !== undefined && stepSet !== null && !stepSet.has(node)) {
     issue(`${path}.node`, `图里没有步骤 ${node}`)
   }
   if (

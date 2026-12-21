@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 把一个工作流导出成 skill：包的布局、名字规矩、SKILL.md 头部与线格式。
+ * dsh-jailbreak-workflow — 把一个工作流导出成 skill：包的布局、名字规矩、SKILL.md 头部与线格式。
  *
  * 软工作流编译出来的本来就是一份提示词（派发计划 + 每步一份任务描述），所以一个版本可以原样落成 skill，
  * 别人不装插件也能用：

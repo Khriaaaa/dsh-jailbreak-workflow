@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 导出：盘点选中版本里的资源（{@link scanPack}），按用户勾的打成 zip（{@link exportPack}）。
+ * dsh-jailbreak-workflow — 导出：盘点选中版本里的资源（{@link scanPack}），按用户勾的打成 zip（{@link exportPack}）。
  *
  * 只导出**存成了版本的**内容。资源分几种：
  * - 绝对路径的文件、文件夹（只被读的）：可以打包，打进 `assets/`，包里那几个版本的图改写成 `{workflow}/…`
@@ -14,7 +14,6 @@
 
 import { readdir } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
-import { zipSync } from 'fflate'
 import { normalize } from 'pathe'
 import type { MemoryMeta } from '../../shared/memoryLib.ts'
 import { isResource } from '../../shared/model.ts'
@@ -60,7 +59,7 @@ import { assetsDir, memoryFolder } from '../store/paths.ts'
 import type { DocumentValidator, Outcome, Repository } from '../store/repository.ts'
 import { versionText } from '../store/versions.ts'
 import { newStage, writeOut } from './staging.ts'
-import { readTree, type Tree, walkTree } from './tree.ts'
+import { readTree, type Tree, walkTree, zipAsync } from './tree.ts'
 
 export interface PackDeps {
   dataDir: string
@@ -496,7 +495,7 @@ export async function exportPack(
   }
   put(PACK_PATHS.manifest, encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`))
 
-  const zip = zipSync(entries, { level: 6 })
+  const zip = await zipAsync(entries, { level: 6 })
   const stage = await newStage(deps.dataDir)
   await writeOut(stage.dir, zip)
   return {

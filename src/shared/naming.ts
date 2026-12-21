@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 命名约束。
+ * dsh-jailbreak-workflow — 命名约束。
  *
  * 图名、模板名与 `node.id` **共用同一套文件名约束**（这三样都要落成文件名：
  * `workflows/<图名>.json`、`templates/**\/<名>.json`、`.dispatch/<图名>/<planId>/<id>.md`）。

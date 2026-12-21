@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 资源卡的展示区：把资源里的一项（图片、网页、Markdown、文本）直接摆在画布上。
+ * dsh-jailbreak-workflow — 资源卡的展示区：把资源里的一项（图片、网页、Markdown、文本）直接摆在画布上。
  *
  * 从哪读由 {@link DisplayContext} 定：
  * - 实例视图给出实例与每项的修改时间（`run/stat`，见 `app/useDisplayStats.ts`），修改时间变了才重读，
@@ -70,7 +70,7 @@ import {
   tableFormat,
 } from '../model/textShape.ts'
 import { shortTime } from '../model/time.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 import { useBoardFrame } from './boardFrame.ts'
 import { DataTable } from './DataTable.tsx'
 import { DisplaySketch } from './DisplaySketch.tsx'
@@ -85,7 +85,7 @@ import { SlideSwap, useCanvasMoving, useTrend } from './motion.tsx'
 export interface DisplayEnv {
   t: T
   run: {
-    rpc: WorkflowLiteRpc
+    rpc: WorkflowRpc
     instance: string
     stats: Readonly<Record<string, DisplayStat>>
     /** 步骤 id → 名字（各轮的点上写「改稿 · 第 2 轮」）。 */
@@ -94,7 +94,7 @@ export interface DisplayEnv {
   /** 模板视图的「上次执行」（按模板里的 `displayKey`）；实例视图不给。 */
   latest?:
     | {
-        rpc: WorkflowLiteRpc
+        rpc: WorkflowRpc
         outputs: Readonly<Record<string, RunLatestOutput>>
         /** 点「上次执行」：打开那个实例。 */
         openRun(instance: string): void
@@ -162,7 +162,7 @@ interface LoadedImage {
  * 实例里的一张图：`signal` 变了重读（现在的文件拿修改时间，`null` 不读）；`kept` 给了就读存下的那一版。
  */
 function useDisplayImage(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   node: string,
   item: number,
@@ -919,7 +919,7 @@ function rememberTile(key: string, url: string): void {
  * 图墙露出来的那几张：名字 → 图（`null` = 读不出来）。一张改了，新的读回来之前旧的那张留着；不再露出的扔掉。
  */
 function useGalleryImages(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   node: string,
   item: number,
@@ -1677,7 +1677,7 @@ function RunFileBody(props: {
 /** 模板里的「上次执行」：那个实例里那一份，读法和实例视图一样（那边的项号、修改时间）。 */
 function LatestView(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   found: RunLatestOutput
   node: string
   item: ResourceItem

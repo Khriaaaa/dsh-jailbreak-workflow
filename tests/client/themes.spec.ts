@@ -162,9 +162,9 @@ describe('选了哪套主题记在浏览器里', () => {
   })
 
   it('记坏了的那一半按默认', () => {
-    store.set('workflow-lite.theme', JSON.stringify({ light: 'mist', dark: 'neon' }))
+    store.set('jailbreak-workflow.theme', JSON.stringify({ light: 'mist', dark: 'neon' }))
     expect(readThemeChoice()).toEqual({ light: 'mist', dark: 'slate' })
-    store.set('workflow-lite.theme', 'not json')
+    store.set('jailbreak-workflow.theme', 'not json')
     expect(readThemeChoice()).toEqual({ light: 'white', dark: 'slate' })
   })
 
@@ -175,7 +175,7 @@ describe('选了哪套主题记在浏览器里', () => {
   })
 
   it('旧版记下的米色（paper）已不存在，亮色那一半回到默认', () => {
-    store.set('workflow-lite.theme', JSON.stringify({ light: 'paper', dark: 'ocean' }))
+    store.set('jailbreak-workflow.theme', JSON.stringify({ light: 'paper', dark: 'ocean' }))
     expect(readThemeChoice()).toEqual({ light: 'white', dark: 'ocean' })
   })
 })
@@ -197,13 +197,13 @@ describe('画布上的看板默认长什么样也记在浏览器里', () => {
 
   it('没记过、记坏了都是镂空；换成卡片记下来，换回镂空就不留记录', () => {
     expect(readDisplayLook()).toBe('clear')
-    store.set('workflow-lite.displayLook', 'neon')
+    store.set('jailbreak-workflow.displayLook', 'neon')
     expect(readDisplayLook()).toBe('clear')
     store.clear()
     setDisplayLook('glass')
-    expect(store.get('workflow-lite.displayLook')).toBe('glass')
+    expect(store.get('jailbreak-workflow.displayLook')).toBe('glass')
     setDisplayLook('card')
-    expect(store.get('workflow-lite.displayLook')).toBe('card')
+    expect(store.get('jailbreak-workflow.displayLook')).toBe('card')
     resetDisplayLookCache()
     expect(getDisplayLook()).toBe('card')
     setDisplayLook('clear')

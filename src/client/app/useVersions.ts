@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 一个工作流的版本：列、存、切、改说明、删，外加「切到这一版会变什么」。
+ * dsh-jailbreak-workflow — 一个工作流的版本：列、存、切、改说明、删，外加「切到这一版会变什么」。
  *
  * 编辑页的「版本」对话框和工作流中心的「工作流」页共用它。版本存的是**磁盘上**那份：
  * 动手之前先调 `before()`（编辑页正开着这张图时把还没写下去的改动存掉）；
@@ -13,7 +13,7 @@ import { type GraphChange, graphChanges } from '../../shared/graphDiff.ts'
 import { sameSettings } from '../../shared/model.ts'
 import type { VersionEntry, WorkflowDocument } from '../../shared/types.ts'
 import type { T } from '../i18n.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 
 export interface VersionNotice {
   tone: 'ok' | 'error'
@@ -145,7 +145,7 @@ export function useVersionCore<E>(options: {
 
 export function useVersions(options: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   name: string
   /** 动手前（存掉编辑页还没写下去的改动）；回 `false` 就不做了。 */
   before?: () => Promise<boolean>

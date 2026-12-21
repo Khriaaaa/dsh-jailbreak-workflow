@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 渲染期的兜底：一块界面在 render 里抛错，只让它自己变成一张崩溃卡。
+ * dsh-jailbreak-workflow — 渲染期的兜底：一块界面在 render 里抛错，只让它自己变成一张崩溃卡。
  *
  * 为什么要这一层：宿主把插件的 tab 直接渲染进整页，**没有为插件包错误边界**。这个视图里任何一次
  * render 抛错都会顺到整棵 React 树，把整个 DSH 页面炸成白屏——可图和数据都在磁盘上好好的，只是界面没了。
@@ -73,7 +73,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, State> {
   componentDidCatch(error: Error, info: ErrorInfo): void {
     // 原始堆栈只进 console 供排查；崩溃卡上不显示堆栈（对用户没用，也不该外露）。
     console.error(
-      `[workflow-lite] ${this.props.label ?? 'view'} 渲染出错`,
+      `[jailbreak-workflow] ${this.props.label ?? 'view'} 渲染出错`,
       error,
       info.componentStack,
     )

@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 分段选择（单选）。
+ * dsh-jailbreak-workflow — 分段选择（单选）。
  *
  * 选中格下面那块滑块滑到新的一格（见 motion.tsx 的 PickThumb），字色灰 → 深是两层字交叉淡过去（FadeText），
  * 不是瞬间变色；选项前的小色点（`color`）只在选中、悬停时亮起；`count` 是字后面一个小数字标；`tip` 是悬停说明。

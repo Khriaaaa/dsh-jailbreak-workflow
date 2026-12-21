@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「设置」页（`HubSettings.tsx`）。
+ * dsh-jailbreak-workflow — 工作流中心「设置」页（`HubSettings.tsx`）。
  *
  * 行的样子借存储页的（hub.module.css 的 box / item），这里只补控件那一截：
  * 数字框 + 单位、整行宽的路径框、「恢复默认」小按钮、「重启后生效」小标签、底下的保存条。

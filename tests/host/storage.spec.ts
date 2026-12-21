@@ -13,7 +13,7 @@ let dataDir: string
 let runs: RunService
 
 beforeEach(async () => {
-  dataDir = await mkdtemp(join(tmpdir(), 'workflow-lite-storage-'))
+  dataDir = await mkdtemp(join(tmpdir(), 'jailbreak-workflow-storage-'))
   runs = new RunService({ dataDir: () => dataDir, validate: () => [] })
 })
 

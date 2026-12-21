@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 小件：类名拼接、点外面关闭、浮层（分段选择在 Segmented.tsx）。
+ * dsh-jailbreak-workflow — 小件：类名拼接、点外面关闭、浮层（分段选择在 Segmented.tsx）。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/ui/primitives
  */

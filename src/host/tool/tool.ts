@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — DeepSeek Harness 工具注册壳（`workflow_lite`）。
+ * dsh-jailbreak-workflow — DeepSeek Harness 工具注册壳（`jailbreak_workflow`）。
  *
  * 纯宿主无关的 17 个 action 实现位于 `./handler.ts`，本文件仅负责将其注册到 DSH `ctx.tools`。
  * @module @minglink/dsh-jailbreak-workflow/host/tool/tool
@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { TOOL_NAME } from '../../shared/types.ts'
 import {
-  createWorkflowLiteHandler,
+  createWorkflowToolHandler,
   DESCRIPTION,
   PARAMETERS,
   renderError,
@@ -20,7 +20,7 @@ import {
 
 export {
   type AnswerArgs,
-  createWorkflowLiteHandler,
+  createWorkflowToolHandler,
   DESCRIPTION,
   type InputArgs,
   type JsonValue,
@@ -34,7 +34,7 @@ export {
   type ToolDeps,
   type ToolErrorValue,
   type ToolExecView,
-  type WorkflowLiteArgs,
+  type WorkflowToolArgs,
 } from './handler.ts'
 
 /**
@@ -43,7 +43,7 @@ export {
  * @param deps - 仓储与两个活配置。
  * @returns 注销器。
  */
-export function registerWorkflowLiteTool(ctx: Context, deps: ToolDeps): () => void {
+export function registerWorkflowTool(ctx: Context, deps: ToolDeps): () => void {
   return ctx.tools.register(
     defineTool({
       name: TOOL_NAME,
@@ -59,7 +59,7 @@ export function registerWorkflowLiteTool(ctx: Context, deps: ToolDeps): () => vo
           return [text]
         },
       },
-      execute: createWorkflowLiteHandler(deps),
+      execute: createWorkflowToolHandler(deps),
     }),
   )
 }

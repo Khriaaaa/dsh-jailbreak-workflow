@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 看一个 skill 的 SKILL.md。
+ * dsh-jailbreak-workflow — 看一个 skill 的 SKILL.md。
  *
  * 框子是 {@link DocViewer}：正文默认排版、可切源码；标题行能复制路径、用其他程序打开
  * SKILL.md 或在文件管理器里显示它所在的文件夹（插件运行时注册的 skill 没有文件，这两样不出现）。

@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 展示设置里能直接改的数字：宽高框里的 {@link RollInput}，缩放、上下文那种「− 数 +」的 {@link Stepper}。
+ * dsh-jailbreak-workflow — 展示设置里能直接改的数字：宽高框里的 {@link RollInput}，缩放、上下文那种「− 数 +」的 {@link Stepper}。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/ui/NumberStep
  */

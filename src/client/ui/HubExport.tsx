@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流中心「工作流」页右栏：导出一个工作流。
+ * dsh-jailbreak-workflow — 工作流中心「工作流」页右栏：导出一个工作流。
  *
  * 两步：① 选版本（只导出存成了版本的内容；现在的内容没存成版本就提醒一句，不自动存）；
  * ② 资源清单：按资源种类分类（Skill、文件、文件夹、网址、自定义、资料目录）。能打包的几类在分类标题右端
@@ -36,7 +36,7 @@ import {
   packedBytes,
 } from '../model/pack.ts'
 import { shortTime } from '../model/time.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 import { HubSkillInfo, type SkillDraft } from './HubSkillInfo.tsx'
 import hub from './hub.module.css'
 import { Icon, type IconName } from './Icon.tsx'
@@ -49,7 +49,7 @@ import { KIND_ICON, KIND_LABEL } from './resourceUi.ts'
 import { Segmented } from './Segmented.tsx'
 import ui from './ui.module.css'
 
-/** 导出成什么：工作流包（`.wflite.zip`，导回 workflow-lite）或 skill（不装插件也能用）。 */
+/** 导出成什么：工作流包（`.wf.zip`，导回破甲工作流）或 skill（不装插件也能用）。 */
 type ExportKind = 'pack' | 'skill'
 
 export interface PackScope {
@@ -59,7 +59,7 @@ export interface PackScope {
 
 export function HubExport(props: {
   t: T
-  rpc: WorkflowLiteRpc
+  rpc: WorkflowRpc
   name: string
   scope: PackScope
   onBack(): void

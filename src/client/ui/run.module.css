@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流实例视图：顶栏、右栏、改状态的小菜单、草稿栏（工作流中心见 hub.module.css）。
+ * dsh-jailbreak-workflow — 工作流实例视图：顶栏、右栏、改状态的小菜单、草稿栏（工作流中心见 hub.module.css）。
  */
 
 /* ── 状态色：每种状态一个 --wl-run，小标、圆点、进度条共用 ───────── */

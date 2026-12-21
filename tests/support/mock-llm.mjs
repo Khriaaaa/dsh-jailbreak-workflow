@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 截图管线的假 LLM（OpenAI 兼容），**不发任何真实模型请求**。
+ * dsh-jailbreak-workflow — 截图管线的假 LLM（OpenAI 兼容），**不发任何真实模型请求**。
  *
  * 为什么需要它：封面要拍的是"一条有消息的会话"——空白会话页没有 tab，而让会话非空白的
  * 唯一入口是 `session/prompt`，它一定会问模型。所以把模型接到这里：

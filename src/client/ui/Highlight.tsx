@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 搜索命中的那几个字：加粗、换成强调色，不加底色（行的悬停 / 选中底色已经够多了）。
+ * dsh-jailbreak-workflow — 搜索命中的那几个字：加粗、换成强调色，不加底色（行的悬停 / 选中底色已经够多了）。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/ui/Highlight
  */

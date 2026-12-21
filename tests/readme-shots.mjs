@@ -645,7 +645,7 @@ async function shoot(session, lang) {
     fillState(state, copy)
     await writeFile(prepared.result.statePath, stringify(state, { lineWidth: 0 }))
     // 看板是审查步骤的产出：没配产出根目录时落在实例自己的 out 目录。
-    const produced = join(WORKSPACE, '.workflow-lite', 'runs', instance, 'out')
+    const produced = join(WORKSPACE, '.jailbreak-workflow', 'runs', instance, 'out')
     await mkdir(produced, { recursive: true })
     await writeFile(join(produced, 'dashboard.html'), boardHtml(copy.board))
 
@@ -750,7 +750,7 @@ async function shoot(session, lang) {
 
     // 侧栏、步骤库的开合记在浏览器里：放回去，别影响后面的验收脚本。
     await session.evaluate(clickAria(copy.aria.expandSidebar))
-    await session.evaluate(`localStorage.setItem('workflow-lite.library', 'open')`)
+    await session.evaluate(`localStorage.setItem('jailbreak-workflow.library', 'open')`)
     if (session.errors.length > 0) throw new Error(`页面报错：${JSON.stringify(session.errors)}`)
     console.log(`✅ ${lang}：素材已写到 tests/runs/hero/${lang}/`)
   } finally {

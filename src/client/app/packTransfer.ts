@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流包在浏览器与主机之间搬：导出时一块块取回来存成下载，导入时一块块传上去。
+ * dsh-jailbreak-workflow — 工作流包在浏览器与主机之间搬：导出时一块块取回来存成下载，导入时一块块传上去。
  *
  * 一块 {@link PACK_CHUNK_BYTES}（base64 之前），不赌宿主对单条消息的上限。
  *
@@ -8,14 +8,14 @@
 
 import { PACK_CHUNK_BYTES, type PackReadResponse } from '../../shared/pack.ts'
 import { fromBase64, toBase64 } from '../model/pack.ts'
-import type { WorkflowLiteRpc } from '../rpc.ts'
+import type { WorkflowRpc } from '../rpc.ts'
 
 /** 进度：已经搬了多少、一共多少（字节）。 */
 export type Progress = (done: number, total: number) => void
 
 /** 把主机暂存的包取回来；取完（或失败）都让主机删掉暂存。 */
 export async function downloadPack(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   token: string,
   total: number,
   progress?: Progress,
@@ -60,7 +60,7 @@ export function saveFile(bytes: Uint8Array, fileName: string): void {
 
 /** 把用户选的文件传到主机暂存，回暂存编号。 */
 export async function uploadPack(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   file: Blob,
   progress?: Progress,
 ): Promise<string> {

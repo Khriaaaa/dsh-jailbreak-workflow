@@ -1,9 +1,9 @@
 /**
  * 线格式的**目标合法性**单测。
  *
- * 这一组存在的理由是一次真实事故：客户端把 `(WORKFLOW_LITE_CHANNEL, endpointName(e))`
+ * 这一组存在的理由是一次真实事故：客户端把 `(WORKFLOW_CHANNEL, endpointName(e))`
  * 当成 `(channel, endpoint)` 传给了 `connection.rpc.call`，于是运行时拼出
- * `workflow-lite/workflow-lite/graph/list`，DSH 的 `assertTarget` 当场抛
+ * `jailbreak-workflow/jailbreak-workflow/graph/list`，DSH 的 `assertTarget` 当场抛
  * `connection: invalid RPC target`——**画布一个字节都加载不出来**。
  *
  * 而当时的端到端脚本是**自己拼 URL + method** 的（`${channel}/${method}`），
@@ -21,8 +21,8 @@ import {
   endpointName,
   routePath,
   rpcTarget,
-  WORKFLOW_LITE_CHANNEL,
-  WORKFLOW_LITE_ENDPOINTS,
+  WORKFLOW_CHANNEL,
+  WORKFLOW_ENDPOINTS,
 } from '../../src/shared/wire.ts'
 
 // ── DSH 的校验规则（逐字抄自 @deepseek-ai/dsh-client-connection 的 assertTarget）──
@@ -55,28 +55,28 @@ describe('RPC 目标', () => {
   })
 
   it('命名空间不含分隔符（否则会多出一段 target）', () => {
-    expect(WORKFLOW_LITE_CHANNEL).toBe('workflow-lite')
-    expect(WORKFLOW_LITE_CHANNEL.includes('/')).toBe(false)
+    expect(WORKFLOW_CHANNEL).toBe('jailbreak-workflow')
+    expect(WORKFLOW_CHANNEL.includes('/')).toBe(false)
   })
 
-  it.each(WORKFLOW_LITE_ENDPOINTS)('%s 的 rpcTarget 通过 DSH 的 assertTarget', (endpoint) => {
+  it.each(WORKFLOW_ENDPOINTS)('%s 的 rpcTarget 通过 DSH 的 assertTarget', (endpoint) => {
     const { channel, endpoint: method } = rpcTarget(endpoint)
     expect(assertTarget(channel, method)).toBeNull()
   })
 
-  it.each(WORKFLOW_LITE_ENDPOINTS)('%s 的传输 URL 是相对路径 api/<ns>/<op>', (endpoint) => {
+  it.each(WORKFLOW_ENDPOINTS)('%s 的传输 URL 是相对路径 api/<ns>/<op>', (endpoint) => {
     const { channel, endpoint: method } = rpcTarget(endpoint)
     // 载波给 fetch 的是**文档相对**路径（`.slice(1)` 砍掉前导斜杠），浏览器自己补 host。
-    expect(transportUrl(channel, method)).toBe(`api/workflow-lite/${endpoint}`)
+    expect(transportUrl(channel, method)).toBe(`api/jailbreak-workflow/${endpoint}`)
   })
 
   it('端点名不重复带通道名——这正是那次事故的形状', () => {
-    for (const endpoint of WORKFLOW_LITE_ENDPOINTS) {
+    for (const endpoint of WORKFLOW_ENDPOINTS) {
       const { channel, endpoint: method } = rpcTarget(endpoint)
-      // 反例：`(WORKFLOW_LITE_CHANNEL, endpointName(e))` 会拼成重复的一段（4 段）。
-      const doubled = `${WORKFLOW_LITE_CHANNEL}/${endpointName(endpoint)}`
+      // 反例：`(WORKFLOW_CHANNEL, endpointName(e))` 会拼成重复的一段（4 段）。
+      const doubled = `${WORKFLOW_CHANNEL}/${endpointName(endpoint)}`
       expect(doubled.split('/')).toHaveLength(4)
-      expect(doubled.startsWith('workflow-lite/workflow-lite/')).toBe(true)
+      expect(doubled.startsWith('jailbreak-workflow/jailbreak-workflow/')).toBe(true)
       expect(`${channel}/${method}`).not.toBe(doubled)
       // 合法形状：`/api` 两段 + 命名空间一段 + 动作两段 = 5 段
       expect(`${channel}/${method}`.split('/')).toHaveLength(5)
@@ -84,7 +84,7 @@ describe('RPC 目标', () => {
   })
 
   it('routePath 是传输 URL 的绝对形式（host 注册的路由必须就是客户端打的那条）', () => {
-    for (const endpoint of WORKFLOW_LITE_ENDPOINTS) {
+    for (const endpoint of WORKFLOW_ENDPOINTS) {
       const { channel, endpoint: method } = rpcTarget(endpoint)
       expect(routePath(endpoint)).toBe(`/${transportUrl(channel, method)}`)
       expect(routePath(endpoint).startsWith('/api/')).toBe(true)
@@ -92,16 +92,17 @@ describe('RPC 目标', () => {
   })
 
   it('端点名 = 命名空间 + 动作，且信封 method 用同一个串', () => {
-    expect(endpointName('graph/list')).toBe('workflow-lite/graph/list')
+    expect(endpointName('graph/list')).toBe('jailbreak-workflow/graph/list')
     expect(rpcTarget('graph/list').endpoint).toBe(endpointName('graph/list'))
   })
 
   it('端点两两不同，且数量就是契约里的那几条', () => {
-    const names = WORKFLOW_LITE_ENDPOINTS.map((endpoint) => endpointName(endpoint))
+    const names = WORKFLOW_ENDPOINTS.map((endpoint) => endpointName(endpoint))
     expect(new Set(names).size).toBe(names.length)
     // 十二条图与模板、六条版本、一条计划、十三条工作流实例（含 run/image、run/dir、run/stat、run/history、run/latest）、十二条记忆库（list · create · update · delete · file · image · dir 与五条版本），加三条看主机（host/list · host/skills · host/skill）、两条插件设置（config/get · config/set）、
     // 七条导入导出（pack/scan · export · read · upload · inspect · apply · discard）、
-    // 五条导出成 skill（skillPreview · skillExport · skillDir · skillFile · skillImage）。
-    expect(names).toHaveLength(62)
+    // 五条导出成 skill（skillPreview · skillExport · skillDir · skillFile · skillImage）、
+    // 两条自动更新（update/check · update/installPack）、十条模型与账号操作。
+    expect(names).toHaveLength(74)
   })
 })

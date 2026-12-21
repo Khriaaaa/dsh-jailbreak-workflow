@@ -1,12 +1,12 @@
 /**
- * dsh-workflow-lite — 读实例里的一份产出文件（文件面板的预览、查看框）。
+ * dsh-jailbreak-workflow — 读实例里的一份产出文件（文件面板的预览、查看框）。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/app/useRunFile
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RunDirResponse, RunFileResponse, RunHistoryResponse } from '../../shared/wire.ts'
-import { errorMessage, type WorkflowLiteRpc } from '../rpc.ts'
+import { errorMessage, type WorkflowRpc } from '../rpc.ts'
 
 /**
  * 要看哪份：快照里某个资源的第几项（文件夹项可以再带 `sub`：文件夹里的相对路径；文件项可以带 `version`：
@@ -53,7 +53,7 @@ export interface RunFile {
  * @param version - 变了就重读（文件面板拿"文件在不在 + 状态文件修改时间"当版本：模型写完文件通常也会更新状态）。
  */
 export function useRunFile(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   target: FileTarget | null,
   version: string | number = 0,
@@ -129,7 +129,7 @@ export function fileTargetKey(target: FileTarget | null): string {
  * 时间线，跟一份产出的历史版本无关。两个名字原本撞车，这里按实际含义改名（与 `model/outputHistory.ts` 同一件事）。
  */
 export function useOutputHistory(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   target: { node: string; item: number } | null,
   revision: number,
@@ -177,7 +177,7 @@ const IMAGE_CACHE = 8
  * 换目标时先清成"读取中"，不让上一张闪一下。`target` 为 `null` 就什么也不读。
  */
 export function useRunImage(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   target: FileTarget | null,
 ): RunImage {
@@ -224,7 +224,7 @@ export function useRunImage(
  * 同一份文档里同一张图只读一次；换了文档就换一份缓存。
  */
 export function useRunImages(
-  rpc: WorkflowLiteRpc,
+  rpc: WorkflowRpc,
   instance: string,
   target: FileTarget,
 ): (src: string) => Promise<string> {

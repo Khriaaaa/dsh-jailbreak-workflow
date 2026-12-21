@@ -21,11 +21,12 @@ For settings marked **After restart**, restart DSH after saving.
 
 | Group | Setting | Default | Effect |
 |---|---|---|---|
-| Storage | Data folder | `~/.dsh/workflow-lite` | Where workflows, versions and instance records are kept. Takes effect after restart. |
-| Canvas | Max steps per workflow | 400 steps | Beyond this the canvas stops auto-arranging and the workflow cannot run. |
+| Storage | Data folder | `~/.dsh/jailbreak-workflow` | Where workflows, versions and instance records are kept. Takes effect after restart. |
+| Canvas | Max steps per workflow | 2,500 nodes | Beyond this the canvas stops auto-arranging and the workflow cannot run. |
 | Canvas | Autosave delay | 400 ms | How long the canvas waits after you stop before writing to disk. |
 | Model | Model read limit | 256 KB | The most the model gets when it reads a workflow or run state; raise it if reading a very large workflow fails. |
 | Model | Guides for the model | On | Registers three guides the model reads on demand: designing a workflow, recording run state, writing a canvas dashboard. Takes effect after restart. |
+| Updates | Check for updates automatically | On | Check for a newer plugin version every six hours and include workflow updates when a catalog is configured. |
 
 ## Notes
 

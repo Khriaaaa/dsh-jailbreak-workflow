@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 往图里加东西、复制一个节点：模板编辑与实例视图共用。
+ * dsh-jailbreak-workflow — 往图里加东西、复制一个节点：模板编辑与实例视图共用。
  *
  * @module @minglink/dsh-jailbreak-workflow/client/app/addStep
  */

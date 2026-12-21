@@ -35,7 +35,7 @@
 }
 
 /**
- * dsh-workflow-lite — 画布：步骤卡、连接点、连线、拖放占位、空态。
+ * dsh-jailbreak-workflow — 画布：步骤卡、连接点、连线、拖放占位、空态。
  *
  * React Flow 自己的类名（`.react-flow__*`）都收在 `.wrap` 下面改，不外溢到宿主页面。
  * 节点外层那个 `.react-flow__node` 的 `transform` 归 React Flow 定位用——所有入场与悬停
@@ -257,8 +257,8 @@ span.memToggle {
   font-size: var(--wl-fs-meta);
   line-height: 1.5;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
   word-break: break-word;
 }
 

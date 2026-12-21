@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 两版图之间改了什么。
+ * dsh-jailbreak-workflow — 两版图之间改了什么。
  *
  * 实例视图里改图时，底部的「已改 x 处」按它数；保存时插件按它写给模型的通知。
  * 按对象比：步骤、资源、输入按 id；连线先按 id，对不上再按两端认（改条件会换 id）。
@@ -94,6 +94,7 @@ function nodeFields(before: WorkflowNode, after: WorkflowNode): string[] {
     ...(text(a.label) === text(b.label) ? [] : ['label']),
     ...(text(a.description) === text(b.description) ? [] : ['description']),
     ...(a.icon === b.icon && a.color === b.color ? [] : ['look']),
+    ...(a.modelRef === b.modelRef ? [] : ['modelRef']),
     ...((a.prompt ?? '') === (b.prompt ?? '') ? [] : ['prompt']),
   ]
 }
@@ -201,6 +202,7 @@ const FIELD_TEXT: Record<string, string> = {
   description: '描述',
   look: '图标与颜色',
   prompt: '提示词',
+  modelRef: '模型',
   items: '内容',
   question: '问题',
   kind: '题型',

@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 看目录的几块共用部件：选择文件 / 文件夹的对话框（{@link HostPicker}）
+ * dsh-jailbreak-workflow — 看目录的几块共用部件：选择文件 / 文件夹的对话框（{@link HostPicker}）
  * 和实例里的文件夹浏览（{@link FolderBrowser}）长得一样、动得一样，就是因为用的是这几块。
  *
  * - {@link PathBar}：路径栏。一级一个单元，长出一级就从前一级背后展开、缩短就收回去（{@link useTrail}）；

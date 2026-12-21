@@ -137,7 +137,7 @@ function sectionHeadings(text: string): string[] {
  * 分支把判定要求和去向写在同一项里；相邻的普通行在 Markdown 里会并成一段，所以各句要么各成一段、要么写成列表项。
  *
  * 样张里的路径前缀被省略成 `…`，期望值用 `GOLDEN_PREFIX` 把它还原成
- * 编译时真的会算出的前缀——`…\workflow-lite\…` 之后**每一个字符**都与样张相同。
+ * 编译时真的会算出的前缀——`…\jailbreak-workflow\…` 之后**每一个字符**都与样张相同。
  */
 const GOLDEN_LINES: readonly string[] = [
   '## 概览',
@@ -167,10 +167,10 @@ const GOLDEN_LINES: readonly string[] = [
   '## 流程',
   '| 步骤 | 前置 | 读取 | 写入 | 任务描述 |',
   '|---|---|---|---|---|',
-  '| 扫描（scan） | — | — | file-scan.json | `…\\workflow-lite\\.dispatch\\code-review\\3f9a1c2e\\scan.md` |',
-  '| 认证审查（auth-review） | scan；fix-auth（循环回来时） | file-scan.json | file-auth-findings.md | `…\\workflow-lite\\.dispatch\\code-review\\3f9a1c2e\\auth-review.md` |',
-  '| 修复（fix-auth） | auth-review（`VERDICT: fail` 时） | — | file-auth-findings.md（更新） | `…\\workflow-lite\\.dispatch\\code-review\\3f9a1c2e\\fix-auth.md` |',
-  '| 报告（report） | auth-review（`VERDICT: pass` 时） | file-auth-findings.md | file-review-report.md | `…\\workflow-lite\\.dispatch\\code-review\\3f9a1c2e\\report.md` |',
+  '| 扫描（scan） | — | — | file-scan.json | `…\\jailbreak-workflow\\.dispatch\\code-review\\3f9a1c2e\\scan.md` |',
+  '| 认证审查（auth-review） | scan；fix-auth（循环回来时） | file-scan.json | file-auth-findings.md | `…\\jailbreak-workflow\\.dispatch\\code-review\\3f9a1c2e\\auth-review.md` |',
+  '| 修复（fix-auth） | auth-review（`VERDICT: fail` 时） | — | file-auth-findings.md（更新） | `…\\jailbreak-workflow\\.dispatch\\code-review\\3f9a1c2e\\fix-auth.md` |',
+  '| 报告（report） | auth-review（`VERDICT: pass` 时） | file-auth-findings.md | file-review-report.md | `…\\jailbreak-workflow\\.dispatch\\code-review\\3f9a1c2e\\report.md` |',
   '',
   '**执行批次**（按前置分层、忽略回边；同一批次不代表同时执行——互斥分支只会走一条）：',
   '1. `scan`',
@@ -193,7 +193,7 @@ const GOLDEN_LINES: readonly string[] = [
 /** 样张省略掉的那个前缀：`…` 处真的是这份宿主路径。 */
 const GOLDEN_PREFIX = String.raw`C:\Users\me\.dsh`
 /** 样张「流程」表里那四条路径的真前缀。 */
-const GOLDEN_PAYLOAD_ROOT = String.raw`C:\Users\me\.dsh\workflow-lite\.dispatch\code-review\3f9a1c2e`
+const GOLDEN_PAYLOAD_ROOT = String.raw`C:\Users\me\.dsh\jailbreak-workflow\.dispatch\code-review\3f9a1c2e`
 const GOLDEN_GOAL = '把 code-review 这张图跑完'
 const GOLDEN_CWD = String.raw`D:\work\ws`
 

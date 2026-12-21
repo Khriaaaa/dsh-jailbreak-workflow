@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 编辑器的"发动机"：加载、自动保存、冲突、目录。
+ * dsh-jailbreak-workflow — 编辑器的"发动机"：加载、自动保存、冲突、目录。
  *
  * 状态放在一个 ref 里同步推进，再镜像进 React state 触发渲染。**不能只靠 React state**：
  * 改完文档要立刻判断"该不该排一次保存"，而 React 的 state 要等下一次渲染才更新——
@@ -29,10 +29,10 @@ import {
   type Selection,
 } from '../model/editor.ts'
 import { placeMissing } from '../model/layout.ts'
-import { errorCode, errorMessage, type WorkflowLiteRpc, WorkflowLiteRpcError } from '../rpc.ts'
+import { errorCode, errorMessage, type WorkflowRpc, WorkflowRpcError } from '../rpc.ts'
 
 /** 上次打开的工作流（重新进来时接着看它）。 */
-const LAST_KEY = 'workflow-lite.last'
+const LAST_KEY = 'jailbreak-workflow.last'
 
 /** 目录还没回来时用的防抖窗口（与 host 的默认值一致）。 */
 const DEFAULT_DEBOUNCE_MS = 400
@@ -111,14 +111,14 @@ function sameDocument(a: WorkflowDocument, b: WorkflowDocument): boolean {
 }
 
 function conflictIds(error: unknown): string[] {
-  if (!(error instanceof WorkflowLiteRpcError)) return []
+  if (!(error instanceof WorkflowRpcError)) return []
   const ids = error.details.get('ids')
   return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-export function useWorkflow(rpc: WorkflowLiteRpc, t: T): Workflow {
+export function useWorkflow(rpc: WorkflowRpc, t: T): Workflow {
   const [state, setState] = useState<EditorState>(initialState)
   const stateRef = useRef(state)
   const [catalog, setCatalog] = useState<GraphListResponse | null>(null)

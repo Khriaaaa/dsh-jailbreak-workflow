@@ -509,8 +509,8 @@ export async function bootToCanvas(
     mobile: false,
   })
   await session.navigate(authenticatedUrl())
-  const probe = await waitFor(session, 'globalThis.__WORKFLOW_LITE__ ?? ""', { timeoutMs: 30_000 })
-  if (probe !== 'workflow-lite') throw new Error(`e2e 探针应为 workflow-lite，实得 ${JSON.stringify(probe)}`)
+  const probe = await waitFor(session, 'globalThis.__JAILBREAK_WORKFLOW__ ?? ""', { timeoutMs: 30_000 })
+  if (probe !== 'jailbreak-workflow') throw new Error(`e2e 探针应为 jailbreak-workflow，实得 ${JSON.stringify(probe)}`)
   // `lang`：DSH 界面是哪种语言（英文界面下按钮、标签页的文字不同）。
   const row = await enterSession(session, {
     ...(lang === 'en' ? { searchLabel: 'Search sessions', searchPlaceholder: 'Search session names' } : {}),

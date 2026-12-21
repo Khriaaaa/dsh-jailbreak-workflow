@@ -1,5 +1,5 @@
 /**
- * dsh-workflow-lite — 工作流实例的业务面：建实例、列、读、绑定、删、恢复、保存用户的改动。
+ * dsh-jailbreak-workflow — 工作流实例的业务面：建实例、列、读、绑定、删、恢复、保存用户的改动。
  *
  * 工具（`compile` / `resume` / `runs` / `state`）与画布 RPC（`run/*`）共用这一层。状态文件只有插件写：
  * 模型经 `state` 动作改（插件补时间、轮次、流水，改完校验），用户经画布改（逐字段核对冲突）。
@@ -12,9 +12,11 @@ import { rmdir, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { Document, isSeq, parseDocument } from 'yaml'
 import { planIdOf } from '../../shared/compile.ts'
+import { DSH_DIALECT } from '../../shared/dialect.ts'
 import { affectsPlan, describeGraphChange, graphChanges } from '../../shared/graphDiff.ts'
 import { checkAnswers, sameAnswers } from '../../shared/inputs.ts'
 import { idKey, isResource, isStep, readDocument, writeDocument } from '../../shared/model.ts'
+import { usesStepModels } from '../../shared/models.ts'
 import { bindRoot, rootOf, WORKSPACE_ROOT } from '../../shared/outputPaths.ts'
 import { bindDirs } from '../../shared/resources.ts'
 import {
@@ -66,6 +68,7 @@ import {
   type RunLinesResponse,
   type RunStatResponse,
 } from '../../shared/wire.ts'
+import type { ModelExecutor } from '../models/executor.ts'
 import { type CompileBundle, compileDocument } from '../plan.ts'
 import {
   ensureDir,
@@ -74,6 +77,7 @@ import {
   unlinkFile,
   writeFileAtomic,
 } from '../store/atomic.ts'
+import { IO_CONCURRENCY, isStatStable, mapLimit, sha256Text } from '../store/concurrency.ts'
 import { assetsDir, memoriesDir } from '../store/paths.ts'
 import type { Outcome } from '../store/repository.ts'
 import {
@@ -98,7 +102,7 @@ import {
   InstanceStore,
   instanceDir,
   isInstanceId,
-  newInstanceId,
+  reserveInstance,
   runDir,
   snapshotFile,
   statePathFor,
@@ -109,6 +113,7 @@ import {
 export type Notify = (session: string, text: string, summary: string) => Promise<boolean>
 
 export interface RunServiceDeps {
+  models?: ModelExecutor
   dataDir: () => string
   /** 校验一张图（计划的「注意事项」要它）；不给就当没有警告。 */
   validate?: (document: WorkflowDocument, workflow: string) => ValidationProblem[]
@@ -216,8 +221,8 @@ const fail = <T>(
 })
 
 const HEADER = [
-  ' workflow-lite 运行状态（字段含义见 skill workflow-run-state）。',
-  ' 由插件维护：模型用 workflow_lite 的 state 动作改，用户在画布上改。不要直接编辑这个文件。',
+  ' jailbreak-workflow 运行状态（字段含义见 skill workflow-run-state）。',
+  ' 由插件维护：模型用 jailbreak_workflow 的 state 动作改，用户在画布上改。不要直接编辑这个文件。',
 ].join('\n')
 
 /** 状态 → YAML 文本（长摘要不折行，纯数字的字符串自动加引号）。 */
@@ -380,10 +385,10 @@ export function startPrompt(record: InstanceRecord): string {
   const state =
     record.statePath === undefined
       ? ''
-      : `，并按计划里「运行状态」一段用 workflow_lite 的 state 动作（instance=${record.id}）记录进度`
+      : `，并按计划里「运行状态」一段用 jailbreak_workflow 的 state 动作（instance=${record.id}）记录进度`
   return [
     `执行工作流「${record.workflow}」（实例 ${record.id}）。`,
-    `请调用 workflow_lite：action=resume，instance=${record.id}，拿到计划后按计划执行${state}。`,
+    `请调用 jailbreak_workflow：action=resume，instance=${record.id}，拿到计划后按计划执行${state}。`,
   ].join('\n')
 }
 
@@ -394,12 +399,12 @@ export function startPrompt(record: InstanceRecord): string {
  */
 function progressReport(
   record: InstanceRecord,
-  read: { state: RunState | null; text: string | null; issues: RunStateIssue[] },
+  read: { state: RunState | null; exists: boolean; issues: RunStateIssue[] },
   document: WorkflowDocument,
 ): Record<string, unknown> {
   if (record.statePath === undefined) return { tracked: false }
   if (read.state === null) {
-    return { stateProblem: read.text === null ? 'missing' : 'invalid', issues: read.issues }
+    return { stateProblem: !read.exists ? 'missing' : 'invalid', issues: read.issues }
   }
   const p = progressOf(read.state)
   const cursor = runCursor(document, read.state)
@@ -437,7 +442,24 @@ function pinRoot(document: WorkflowDocument, id: string): WorkflowDocument {
   }
 }
 
-const MAX_RUN_CACHE = 256
+const MAX_RUN_CACHE = 4096
+
+interface CachedSnapshot {
+  mtimeMs: number
+  size: number
+  hash: string
+  document: WorkflowDocument | null
+}
+
+interface CachedState {
+  mtimeMs: number
+  size: number
+  hash: string
+  planId: string
+  withDoc: boolean
+  state: RunState | null
+  issues: RunStateIssue[]
+}
 
 export class RunService {
   readonly store: InstanceStore
@@ -448,22 +470,14 @@ export class RunService {
   private readonly queues = new Map<string, Promise<unknown>>()
   /** 带筛选按行读的工作线程（用到才起）。 */
   private scanner: LineScanner | null = null
-  /** 实例快照的解析记忆：同一个文件内容不重复 `JSON.parse` + 归一化。 */
-  private readonly snapshotCache = new Map<
-    string,
-    { text: string; document: WorkflowDocument | null }
-  >()
-  /** 实例状态文件的解析与校验记忆：8s/5s 轮询没改过的文件不重复跑 YAML 解析与图对照校验。 */
-  private readonly stateCache = new Map<
-    string,
-    {
-      text: string
-      planId: string
-      withDoc: boolean
-      state: RunState | null
-      issues: RunStateIssue[]
-    }
-  >()
+  /** 实例快照的解析记忆：过了 racy 窗口凭 stat 命中跳过读盘，窗口内按哈希复核。 */
+  private readonly snapshotCache = new Map<string, CachedSnapshot>()
+  /** 实例状态文件的解析与校验记忆：过了 racy 窗口凭 stat 命中跳过读盘与图对照校验。 */
+  private readonly stateCache = new Map<string, CachedState>()
+
+  get models() {
+    return this.deps.models
+  }
 
   constructor(deps: RunServiceDeps) {
     this.deps = deps
@@ -493,7 +507,7 @@ export class RunService {
    * 编译成功之后建实例（`compile` 的 `prepareRun`）：
    * 本会话当前实例是同一张图、同一个 `planId`、而且还没开始过时直接复用（模型重复编译不会留下一堆空实例）。
    *
-   * 快照里的产出根目录定死：没配就是默认的 `.workflow-lite/runs/<实例 id>/out`，`{instance}` 换成实例 id。
+   * 快照里的产出根目录定死：没配就是默认的 `.jailbreak-workflow/runs/<实例 id>/out`，`{instance}` 换成实例 id。
    * 实例的 `planId` 按快照算（`resume` 从快照重编，两边对得上）。
    */
   async prepare(input: {
@@ -513,9 +527,9 @@ export class RunService {
     const session = input.session.id
     const track = input.track ?? input.document.settings?.runState === true
     if (session !== undefined && track && input.reuse !== false) {
-      const index = await this.store.read()
+      const { index, byId } = await this.store.readSnapshot()
       const currentId = index.current[session]
-      const current = index.instances.find((record) => record.id === currentId)
+      const current = currentId === undefined ? undefined : byId.get(currentId)
       if (
         current !== undefined &&
         current.workflow === input.workflow &&
@@ -529,14 +543,21 @@ export class RunService {
       }
     }
 
-    const id = newInstanceId()
+    let id: string
+    try {
+      id = await reserveInstance(dataDir)
+    } catch (error) {
+      return fail(
+        'io_error',
+        `建工作流实例失败：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
     const cwd = input.session.cwd
     const statePath = track ? statePathFor(dataDir, id, cwd) : undefined
     const graph = snapshotFile(dataDir, id)
     const snapshot = pinRoot(input.document, id)
     const planId = planIdOf(snapshot)
     try {
-      await ensureDir(runDir(dataDir, id))
       await writeFileAtomic(graph, writeDocument(snapshot))
       const answers = input.answers ?? {}
       if (Object.keys(answers).length > 0) {
@@ -583,6 +604,50 @@ export class RunService {
       if (session !== undefined) index.current[session] = id
     })
     return { ok: true, result: record }
+  }
+
+  /**
+   * 大图直调只有执行器写状态，沿用同一份草稿和状态规则。快速连续的更新合并落盘，
+   * 第一条、最终状态和异常立即写。每次模型请求的明细仍由执行器独立保存。
+   */
+  private async modelWriter(record: InstanceRecord, graph: WorkflowDocument, session: SessionRef) {
+    const path = record.statePath
+    if (!path || graph.nodes.length < 100) {
+      return async (change: StatePatch) => {
+        const result = await this.state(record.id, session, change, true)
+        if (!result.ok) throw new Error(result.error.message)
+      }
+    }
+    const original = await this.readState(record, graph)
+    if (!original.state) throw new Error('无法读取初始工作流状态。')
+    const draft = structuredClone(original.state)
+    const facts = graphFacts(graph)
+    let lastFlush = 0
+    return async (change: StatePatch) => {
+      this.applyPatch(draft as unknown as Record<string, unknown>, change, isoNow())
+      const terminal = draft.status !== 'running'
+      if (!terminal && Date.now() - lastFlush < 500) return
+      const checked = validateRunState(draft, facts, {
+        instance: record.id,
+        workflow: record.workflow,
+        plan: record.planId,
+      })
+      if (!checked.state) throw new Error('工作流状态校验失败。')
+      // JSON 是 YAML 的子集，运行期间用紧凑快照，结束时仍输出常规的带说明 YAML。
+      const text = terminal ? stateText(checked.state) : JSON.stringify(checked.state)
+      await writeFileAtomic(path, text)
+      const info = await stat(path)
+      this.rememberState(record.id, {
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        hash: sha256Text(text),
+        planId: record.planId,
+        withDoc: true,
+        state: structuredClone(checked.state),
+        issues: checked.issues,
+      })
+      lastFlush = Date.now()
+    }
   }
 
   /** 实例建立时用户给的回答（没有输入节点、或文件不在时是空的）。 */
@@ -656,6 +721,11 @@ export class RunService {
       input.session.cwd,
     )
     if (!check.ok || check.result.problems.length > 0) return check
+    if (usesStepModels(input.document)) {
+      const started = await this.start({ ...input, answers: answers.answers })
+      if (!started.ok) return started
+      return this.resume(started.result.instance.id, input.session)
+    }
     const prepared = await this.prepare({
       workflow: input.workflow,
       document: input.document,
@@ -684,10 +754,12 @@ export class RunService {
     workflow: string
     document: WorkflowDocument
     problems: readonly ValidationProblem[]
-    session: SessionRef & { id: string }
+    session: SessionRef
+    onlyStep?: string
+    goal?: string
     /** 用户在「执行」前填的回答（输入 id → 回答）。 */
     answers?: unknown
-  }): Promise<Outcome<{ instance: InstanceSummary; prompt: string }>> {
+  }): Promise<Outcome<{ instance: InstanceSummary; prompt: string; direct?: true }>> {
     const answers = checkAnswers(input.document, input.answers)
     if (answers.errors.length > 0) {
       return fail('invalid_args', answers.errors.join('；'))
@@ -706,23 +778,49 @@ export class RunService {
         problems: compiled.result.problems,
       })
     }
+    let launch: Awaited<ReturnType<ModelExecutor['prepare']>> | undefined
+    if (usesStepModels(input.document) || input.onlyStep) {
+      if (!this.models) return fail('blocked', '请在 DSH 插件的模型控制台执行此工作流。')
+      try {
+        launch = await this.models.prepare({
+          document: input.document,
+          answers: answers.answers,
+          onlyStep: input.onlyStep,
+          goal: input.goal,
+        })
+      } catch (error) {
+        return fail('blocked', error instanceof Error ? error.message : '模型配置不可用。')
+      }
+    }
     const prepared = await this.prepare({
       workflow: input.workflow,
       document: input.document,
       session: input.session,
       answers: answers.answers,
+      goal: input.goal,
+      track: launch ? true : undefined,
       reuse: false,
     })
     if (!prepared.ok) return prepared
     const id = prepared.result.id
-    const index = await this.store.read()
-    const record = index.instances.find((candidate) => candidate.id === id)
+    if (launch) {
+      try {
+        const writer = await this.modelWriter(prepared.result, input.document, input.session)
+        await launch(id, writer)
+      } catch {
+        await this.remove(id, true)
+        return fail('io_error', '无法写入模型调用记录。')
+      }
+    }
+    const { index, byId } = await this.store.readSnapshot()
+    const record = byId.get(id)
     if (record === undefined) return fail('not_found', `实例 ${id} 不存在`)
     return {
       ok: true,
       result: {
         instance: await this.summarize(record, index, input.session.id),
-        prompt: startPrompt(record),
+        prompt: launch ? '' : startPrompt(record),
+        ...(launch ? { direct: true as const } : {}),
       },
     }
   }
@@ -730,13 +828,32 @@ export class RunService {
   // ── 读 ─────────────────────────────────────────────────────
 
   private async snapshot(record: InstanceRecord): Promise<WorkflowDocument | null> {
-    const text = await readFileText(snapshotFile(this.deps.dataDir(), record.id))
-    if (text === null) {
+    const file = snapshotFile(this.deps.dataDir(), record.id)
+    const info = await stat(file).catch(() => null)
+    if (info === null || !info.isFile()) {
       this.snapshotCache.delete(record.id)
       return null
     }
     const cached = this.snapshotCache.get(record.id)
-    if (cached !== undefined && cached.text === text) {
+    if (
+      cached !== undefined &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size &&
+      isStatStable(info.mtimeMs)
+    ) {
+      this.snapshotCache.delete(record.id)
+      this.snapshotCache.set(record.id, cached)
+      return cached.document
+    }
+    const text = await readFileText(file)
+    if (text === null) {
+      this.snapshotCache.delete(record.id)
+      return null
+    }
+    const hash = sha256Text(text)
+    if (cached !== undefined && cached.hash === hash) {
+      cached.mtimeMs = info.mtimeMs
+      cached.size = info.size
       this.snapshotCache.delete(record.id)
       this.snapshotCache.set(record.id, cached)
       return cached.document
@@ -748,7 +865,12 @@ export class RunService {
         ? parsed
         : { ...parsed, settings: { ...parsed.settings, outputRoot: WORKSPACE_ROOT } }
     this.snapshotCache.delete(record.id)
-    this.snapshotCache.set(record.id, { text, document })
+    this.snapshotCache.set(record.id, {
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+      hash,
+      document,
+    })
     while (this.snapshotCache.size > MAX_RUN_CACHE) {
       const oldest = this.snapshotCache.keys().next()
       if (oldest.done) break
@@ -802,36 +924,58 @@ export class RunService {
   private async readState(
     record: InstanceRecord,
     document?: WorkflowDocument | null,
+    prefetchedStat?: { mtimeMs: number; size: number },
   ): Promise<{
     state: RunState | null
     issues: RunStateIssue[]
     mtime: number
-    text: string | null
+    exists: boolean
   }> {
-    let mtime = 0
-    if (record.statePath === undefined) return { state: null, issues: [], mtime: 0, text: null }
-    try {
-      mtime = (await stat(record.statePath)).mtimeMs
-    } catch {
-      this.stateCache.delete(record.id)
-      return { state: null, issues: [], mtime: 0, text: null }
+    if (record.statePath === undefined) {
+      return { state: null, issues: [], mtime: 0, exists: false }
     }
-    const text = await readFileText(record.statePath)
-    if (text === null) {
-      this.stateCache.delete(record.id)
-      return { state: null, issues: [], mtime: 0, text: null }
+    let info = prefetchedStat
+    if (info === undefined) {
+      try {
+        const s = await stat(record.statePath)
+        info = { mtimeMs: s.mtimeMs, size: s.size }
+      } catch {
+        this.stateCache.delete(record.id)
+        return { state: null, issues: [], mtime: 0, exists: false }
+      }
     }
+    const mtime = info.mtimeMs
     const withDoc = document !== undefined && document !== null
     const cached = this.stateCache.get(record.id)
     if (
       cached !== undefined &&
-      cached.text === text &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size &&
       cached.planId === record.planId &&
-      cached.withDoc === withDoc
+      cached.withDoc === withDoc &&
+      isStatStable(info.mtimeMs)
     ) {
       this.stateCache.delete(record.id)
       this.stateCache.set(record.id, cached)
-      return { state: cached.state, issues: cached.issues, mtime, text }
+      return { state: cached.state, issues: cached.issues, mtime, exists: true }
+    }
+    const text = await readFileText(record.statePath)
+    if (text === null) {
+      this.stateCache.delete(record.id)
+      return { state: null, issues: [], mtime: 0, exists: false }
+    }
+    const hash = sha256Text(text)
+    if (
+      cached !== undefined &&
+      cached.hash === hash &&
+      cached.planId === record.planId &&
+      cached.withDoc === withDoc
+    ) {
+      cached.mtimeMs = info.mtimeMs
+      cached.size = info.size
+      this.stateCache.delete(record.id)
+      this.stateCache.set(record.id, cached)
+      return { state: cached.state, issues: cached.issues, mtime, exists: true }
     }
     const doc = parseDocument(text)
     if (doc.errors.length > 0) {
@@ -840,13 +984,15 @@ export class RunService {
         message: `YAML 写法有误：${error.message}`,
       }))
       this.rememberState(record.id, {
-        text,
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        hash,
         planId: record.planId,
         withDoc,
         state: null,
         issues,
       })
-      return { state: null, issues, mtime, text }
+      return { state: null, issues, mtime, exists: true }
     }
     const check = validateRunState(doc.toJS(), !withDoc ? undefined : graphFacts(document), {
       instance: record.id,
@@ -854,25 +1000,18 @@ export class RunService {
       plan: record.planId,
     })
     this.rememberState(record.id, {
-      text,
+      mtimeMs: info.mtimeMs,
+      size: info.size,
+      hash,
       planId: record.planId,
       withDoc,
       state: check.state,
       issues: check.issues,
     })
-    return { state: check.state, issues: check.issues, mtime, text }
+    return { state: check.state, issues: check.issues, mtime, exists: true }
   }
 
-  private rememberState(
-    id: string,
-    entry: {
-      text: string
-      planId: string
-      withDoc: boolean
-      state: RunState | null
-      issues: RunStateIssue[]
-    },
-  ): void {
+  private rememberState(id: string, entry: CachedState): void {
     this.stateCache.delete(id)
     this.stateCache.set(id, entry)
     while (this.stateCache.size > MAX_RUN_CACHE) {
@@ -884,9 +1023,9 @@ export class RunService {
 
   private summarizeLoaded(
     record: InstanceRecord,
-    index: InstanceIndex,
+    index: Readonly<InstanceIndex>,
     session: string | undefined,
-    read: { state: RunState | null; issues: RunStateIssue[]; text: string | null },
+    read: { state: RunState | null; issues: RunStateIssue[]; exists: boolean },
   ): InstanceSummary {
     const base: InstanceSummary = {
       id: record.id,
@@ -901,7 +1040,7 @@ export class RunService {
       current: session !== undefined && index.current[session] === record.id,
     }
     if (record.statePath === undefined) return base
-    if (read.text === null) return { ...base, stateProblem: 'missing' }
+    if (!read.exists) return { ...base, stateProblem: 'missing' }
     if (read.state === null) {
       return {
         ...base,
@@ -921,26 +1060,62 @@ export class RunService {
 
   private async summarize(
     record: InstanceRecord,
-    index: InstanceIndex,
+    index: Readonly<InstanceIndex>,
     session: string | undefined,
   ): Promise<InstanceSummary> {
+    if (record.statePath === undefined) {
+      return this.summarizeLoaded(record, index, session, {
+        state: null,
+        issues: [],
+        exists: false,
+      })
+    }
+    let info: { mtimeMs: number; size: number }
+    try {
+      const s = await stat(record.statePath)
+      info = { mtimeMs: s.mtimeMs, size: s.size }
+    } catch {
+      this.stateCache.delete(record.id)
+      return this.summarizeLoaded(record, index, session, {
+        state: null,
+        issues: [],
+        exists: false,
+      })
+    }
+    // 稳态命中：状态文件与图 planId 都没变且已过 racy 窗口，直接复用，免去读 graph.json 与 state.yaml。
+    const cached = this.stateCache.get(record.id)
+    if (
+      cached?.withDoc &&
+      cached.planId === record.planId &&
+      cached.mtimeMs === info.mtimeMs &&
+      cached.size === info.size &&
+      isStatStable(info.mtimeMs)
+    ) {
+      this.stateCache.delete(record.id)
+      this.stateCache.set(record.id, cached)
+      return this.summarizeLoaded(record, index, session, {
+        state: cached.state,
+        issues: cached.issues,
+        exists: true,
+      })
+    }
     // 对照快照校验，和打开实例时的结论一致（不给图就查不了 verdict 该不该写）。
-    const read = await this.readState(record, await this.snapshot(record))
+    const read = await this.readState(record, await this.snapshot(record), info)
     return this.summarizeLoaded(record, index, session, read)
   }
 
   /** 列实例：`all` 为假时只列 `session` 的。新的在前。 */
   async list(session: string | undefined, all: boolean): Promise<InstanceSummary[]> {
-    const index = await this.store.read()
+    const { index } = await this.store.readSnapshot()
     const records = index.instances
       .filter((record) => all || (session !== undefined && record.session === session))
       .sort((a, b) => b.createdAt - a.createdAt)
-    return Promise.all(records.map((record) => this.summarize(record, index, session)))
+    return mapLimit(records, IO_CONCURRENCY, (record) => this.summarize(record, index, session))
   }
 
   /** 会话的当前实例 id（没有就 `undefined`）。 */
   async currentOf(session: string): Promise<string | undefined> {
-    return (await this.store.read()).current[session]
+    return (await this.store.readSnapshot()).index.current[session]
   }
 
   /** 读一个实例给画布。`since` 等于文件当前的修改时间时只回"没变"。 */
@@ -950,8 +1125,8 @@ export class RunService {
     since?: number,
   ): Promise<Outcome<InstanceView | Unchanged>> {
     if (!isInstanceId(id)) return fail('invalid_args', `实例 id 不合法：${id}`)
-    const index = await this.store.read()
-    const record = index.instances.find((candidate) => candidate.id === id)
+    const { index, byId } = await this.store.readSnapshot()
+    const record = byId.get(id)
     if (record === undefined) return fail('not_found', `实例 ${id} 不存在`)
     if (since !== undefined) {
       try {
@@ -967,33 +1142,39 @@ export class RunService {
     const read = await this.readState(record, document)
     const located = this.withAssets(record, document)
     const files: Record<string, (boolean | null)[]> = {}
-    await Promise.all(
-      document.nodes.filter(isResource).map(async (node) => {
-        files[node.id] = await Promise.all(
-          node.data.items.map(async (item, index) => {
-            const location = itemLocation(located, node.id, index)
-            if (location === null) return null
-            const full =
-              isAbsolute(location) || record.cwd === undefined
-                ? location
-                : join(record.cwd, location)
-            try {
-              const info = await stat(full)
-              return item.kind === 'folder' ? info.isDirectory() : info.isFile()
-            } catch {
-              return false
-            }
-          }),
-        )
-      }),
-    )
+    const checks: { nodeId: string; itemIndex: number; kind: string }[] = []
+    for (const node of document.nodes) {
+      if (!isResource(node)) continue
+      files[node.id] = new Array<boolean | null>(node.data.items.length).fill(null)
+      for (let itemIndex = 0; itemIndex < node.data.items.length; itemIndex += 1) {
+        const item = node.data.items[itemIndex]
+        if (item !== undefined) checks.push({ nodeId: node.id, itemIndex, kind: item.kind })
+      }
+    }
+    await mapLimit(checks, IO_CONCURRENCY, async ({ nodeId, itemIndex, kind }) => {
+      const bucket = files[nodeId]
+      if (bucket === undefined) return
+      const location = itemLocation(located, nodeId, itemIndex)
+      if (location === null) {
+        bucket[itemIndex] = null
+        return
+      }
+      const full =
+        isAbsolute(location) || record.cwd === undefined ? location : join(record.cwd, location)
+      try {
+        const info = await stat(full)
+        bucket[itemIndex] = kind === 'folder' ? info.isDirectory() : info.isFile()
+      } catch {
+        bucket[itemIndex] = false
+      }
+    })
     return {
       ok: true,
       result: {
         summary: this.summarizeLoaded(record, index, session, read),
         document,
         state: read.state,
-        issues: read.text === null ? [] : read.issues,
+        issues: !read.exists ? [] : read.issues,
         mtime: read.mtime,
         files,
         answers: await this.answersOf(record),
@@ -1010,22 +1191,20 @@ export class RunService {
     targets: readonly { node: string; item: number }[],
   ): Promise<Outcome<RunStatResponse>> {
     if (!isInstanceId(id)) return fail('invalid_args', `实例 id 不合法：${id}`)
-    const record = (await this.store.read()).instances.find((candidate) => candidate.id === id)
+    const record = (await this.store.readSnapshot()).byId.get(id)
     if (record === undefined) return fail('not_found', `实例 ${id} 不存在`)
     const snapshot = await this.snapshot(record)
     if (snapshot === null) return fail('not_found', `实例 ${id} 的图快照不见了`)
     const located = this.withAssets(record, snapshot)
     const missing = { exists: false, size: 0, mtime: 0 }
     const counts = await this.history.counts(id, targets)
-    const stats = await Promise.all(
-      targets.map(async ({ node, item }, index) => {
-        const kept = counts[index] ?? { versions: 0, revision: 0 }
-        const full = this.itemFull(record, located, node, item)
-        if (full === null) return { ...missing, ...kept }
-        const found = await statRunPath(full, itemKindOf(located, node, item))
-        return found === null ? { ...missing, ...kept } : { exists: true, ...found, ...kept }
-      }),
-    )
+    const stats = await mapLimit(targets, IO_CONCURRENCY, async ({ node, item }, index) => {
+      const kept = counts[index] ?? { versions: 0, revision: 0 }
+      const full = this.itemFull(record, located, node, item)
+      if (full === null) return { ...missing, ...kept }
+      const found = await statRunPath(full, itemKindOf(located, node, item))
+      return found === null ? { ...missing, ...kept } : { exists: true, ...found, ...kept }
+    })
     return { ok: true, result: { stats } }
   }
 
@@ -1037,46 +1216,42 @@ export class RunService {
     workflow: string,
     targets: readonly { node: string; value: string }[],
   ): Promise<RunLatestResponse> {
-    const records = (await this.store.read()).instances
+    const records = (await this.store.readSnapshot()).index.instances
       .filter((record) => record.workflow === workflow)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, RUN_LATEST_SCAN)
-    const located = await Promise.all(
-      records.map(async (record) => {
-        const snapshot = await this.snapshot(record)
-        return snapshot === null ? null : { record, document: this.withAssets(record, snapshot) }
-      }),
-    )
-    const latest = await Promise.all(
-      targets.map(async ({ node, value }) => {
-        let best: RunLatestOutput | null = null
-        for (const entry of located) {
-          if (entry === null) continue
-          const resource = entry.document.nodes.find(
-            (candidate) => idKey(candidate.id) === idKey(node),
-          )
-          if (resource === undefined || !isResource(resource)) continue
-          const item = resource.data.items.findIndex(
-            (candidate) =>
-              (candidate.kind === 'file' || candidate.kind === 'folder') &&
-              candidate.value.trim() === value.trim(),
-          )
-          if (item < 0) continue
-          const want = resource.data.items[item]?.kind === 'folder' ? 'folder' : 'file'
-          const location = itemLocation(entry.document, resource.id, item)
-          if (location === null) continue
-          const full =
-            isAbsolute(location) || entry.record.cwd === undefined
-              ? location
-              : join(entry.record.cwd, location)
-          // 没生成、被删了是 null。
-          const found = await statRunPath(full, want)
-          if (found === null || (best !== null && found.mtime <= best.mtime)) continue
-          best = { instance: entry.record.id, item, ...found }
-        }
-        return best
-      }),
-    )
+    const located = await mapLimit(records, IO_CONCURRENCY, async (record) => {
+      const snapshot = await this.snapshot(record)
+      return snapshot === null ? null : { record, document: this.withAssets(record, snapshot) }
+    })
+    const latest = await mapLimit(targets, IO_CONCURRENCY, async ({ node, value }) => {
+      let best: RunLatestOutput | null = null
+      for (const entry of located) {
+        if (entry === null) continue
+        const resource = entry.document.nodes.find(
+          (candidate) => idKey(candidate.id) === idKey(node),
+        )
+        if (resource === undefined || !isResource(resource)) continue
+        const item = resource.data.items.findIndex(
+          (candidate) =>
+            (candidate.kind === 'file' || candidate.kind === 'folder') &&
+            candidate.value.trim() === value.trim(),
+        )
+        if (item < 0) continue
+        const want = resource.data.items[item]?.kind === 'folder' ? 'folder' : 'file'
+        const location = itemLocation(entry.document, resource.id, item)
+        if (location === null) continue
+        const full =
+          isAbsolute(location) || entry.record.cwd === undefined
+            ? location
+            : join(entry.record.cwd, location)
+        // 没生成、被删了是 null。
+        const found = await statRunPath(full, want)
+        if (found === null || (best !== null && found.mtime <= best.mtime)) continue
+        best = { instance: entry.record.id, item, ...found }
+      }
+      return best
+    })
     return { latest }
   }
 
@@ -1177,7 +1352,7 @@ export class RunService {
     }>
   > {
     if (!isInstanceId(id)) return fail('invalid_args', `实例 id 不合法：${id}`)
-    const record = (await this.store.read()).instances.find((candidate) => candidate.id === id)
+    const record = (await this.store.readSnapshot()).byId.get(id)
     if (record === undefined) return fail('not_found', `实例 ${id} 不存在`)
     const snapshot = await this.snapshot(record)
     if (snapshot === null) return fail('not_found', `实例 ${id} 的图快照不见了`)
@@ -1289,6 +1464,7 @@ export class RunService {
   /** 删实例记录与快照；`withState` 为真时连工作区里的状态文件一起删。 */
   async remove(id: string, withState: boolean): Promise<Outcome<{ removed: true }>> {
     if (!isInstanceId(id)) return fail('invalid_args', `实例 id 不合法：${id}`)
+    if (await this.models?.busy(id)) return fail('blocked', '请先停止模型调用再删除实例。')
     const record = await this.store.update((index) => {
       const found = index.instances.find((candidate) => candidate.id === id)
       if (found === undefined) return null
@@ -1313,6 +1489,41 @@ export class RunService {
     return { ok: true, result: { removed: true } }
   }
 
+  /** 批量删实例记录与快照：一次原子重写索引、有界并发清理目录（清理数百已结束实例用）。 */
+  async removeMany(ids: readonly string[], withState: boolean): Promise<number> {
+    const valid = new Set(ids.filter((id) => isInstanceId(id)))
+    if (valid.size === 0) return 0
+    const removed = await this.store.update((index) => {
+      const kept: InstanceRecord[] = []
+      const gone: InstanceRecord[] = []
+      for (const record of index.instances) {
+        if (valid.has(record.id)) gone.push(record)
+        else kept.push(record)
+      }
+      if (gone.length === 0) return gone
+      index.instances = kept
+      for (const [session, current] of Object.entries(index.current)) {
+        if (valid.has(current)) delete index.current[session]
+      }
+      return gone
+    })
+    if (removed.length === 0) return 0
+    const dataDir = this.deps.dataDir()
+    await mapLimit(removed, IO_CONCURRENCY, async (record) => {
+      this.snapshotCache.delete(record.id)
+      this.stateCache.delete(record.id)
+      await this.history.clear(record.id).catch(() => {})
+      await removeTree(runDir(dataDir, record.id))
+      if (withState) {
+        if (record.statePath !== undefined) await unlinkFile(record.statePath)
+        const dir = instanceDir(dataDir, record.id, record.cwd)
+        await removeTree(join(dir, TASKS_DIR))
+        await rmdir(dir).catch(() => {})
+      }
+    })
+    return removed.length
+  }
+
   // ── 恢复 ───────────────────────────────────────────────────
 
   /**
@@ -1320,15 +1531,31 @@ export class RunService {
    * 再给一份摘要。实例属于别的会话时先转过来。
    */
   async resume(id: string | undefined, session: SessionRef): Promise<Outcome<InstancePlan>> {
-    const index = await this.store.read()
+    const { index, byId } = await this.store.readSnapshot()
     const target = id ?? (session.id === undefined ? undefined : index.current[session.id])
     if (target === undefined) {
       return fail('not_found', '这个会话没有当前的工作流实例；用 runs 看有哪些，再给 instance')
     }
-    const record = index.instances.find((candidate) => candidate.id === target)
+    const record = byId.get(target)
     if (record === undefined) return fail('not_found', `实例 ${target} 不存在`)
     const document = await this.snapshot(record)
     if (document === null) return fail('not_found', `实例 ${target} 的图快照不见了`)
+    // 直调实例由执行器持有。其他桌面客户端回看结果时不转移归属或改写运行日志。
+    if (usesStepModels(document)) {
+      const read = await this.readState(record, document)
+      return {
+        ok: true,
+        result: {
+          instance: record.id,
+          planId: record.planId,
+          plan: DSH_DIALECT.stepModels,
+          warnings: [],
+          problems: [],
+          payloadPaths: {},
+          progress: progressReport(record, read, document),
+        },
+      }
+    }
     if (session.id !== undefined) await this.bind(record.id, session.id)
     const compiled = await this.planOf(record, document, session.cwd)
     if (!compiled.ok) return compiled
@@ -1361,14 +1588,15 @@ export class RunService {
     id: string | undefined,
     session: SessionRef,
     patch: StatePatch,
+    fromExecutor = false,
   ): Promise<Outcome<StateReport>> {
-    const index = await this.store.read()
+    const { index, byId } = await this.store.readSnapshot()
     const target = id ?? (session.id === undefined ? undefined : index.current[session.id])
     if (target === undefined) {
       return fail('not_found', '这个会话没有当前的工作流实例；给 instance，或先 compile / resume')
     }
     if (!isInstanceId(target)) return fail('invalid_args', `实例 id 不合法：${target}`)
-    const found = index.instances.find((candidate) => candidate.id === target)
+    const found = byId.get(target)
     if (found === undefined) return fail('not_found', `实例 ${target} 不存在`)
     const document = await this.snapshot(found)
     if (document === null) return fail('not_found', `实例 ${target} 的图快照不见了`)
@@ -1379,6 +1607,8 @@ export class RunService {
       patch.log !== undefined ||
       Object.keys(patch.nodes ?? {}).length > 0
 
+    if (changing && !fromExecutor && (await this.models?.busy(target)))
+      return fail('blocked', '模型正在执行，暂时无法手动改动状态。')
     // 步骤 id 先对一遍：大小写不对、写了文件节点都在这里说清楚。
     for (const key of Object.keys(patch.nodes ?? {})) {
       if (facts.steps.includes(key)) continue
@@ -1399,8 +1629,7 @@ export class RunService {
 
     return this.serial(target, async () => {
       // 排队期间索引可能变了（别的调用先建了状态），重新取一次。
-      const record =
-        (await this.store.read()).instances.find((candidate) => candidate.id === target) ?? found
+      const record = (await this.store.readSnapshot()).byId.get(target) ?? found
       const now = isoNow()
       let created = false
       let raw: unknown = null
@@ -1448,6 +1677,7 @@ export class RunService {
           await ensureDir(dirname(statePath))
           if (record.cwd !== undefined) await ensureWorkspaceIgnore(record.cwd)
           await writeFileAtomic(statePath, stateText(check.state))
+          this.stateCache.delete(record.id)
         } catch (error) {
           return fail<StateReport>(
             'io_error',
@@ -1599,15 +1829,19 @@ export class RunService {
     graph?: GraphEdit,
     options: { notify?: boolean } = {},
   ): Promise<Outcome<SaveResult>> {
+    if (await this.models?.busy(id)) return fail('blocked', '模型正在执行，请先停止调用。')
     const notify = options.notify !== false
     return this.serial(id, async () => {
       if (!isInstanceId(id)) return fail<SaveResult>('invalid_args', `实例 id 不合法：${id}`)
-      const index = await this.store.read()
-      const record = index.instances.find((candidate) => candidate.id === id)
+      const record = (await this.store.readSnapshot()).byId.get(id)
       if (record === undefined) return fail<SaveResult>('not_found', `实例 ${id} 不存在`)
+      const inform =
+        notify &&
+        !usesStepModels(await this.snapshot(record)) &&
+        !usesStepModels(graph?.document ?? null)
       return graph === undefined
-        ? this.saveNow(record, session, edits, note, notify)
-        : this.saveGraph(record, session, edits, note, graph, notify)
+        ? this.saveNow(record, session, edits, note, inform)
+        : this.saveGraph(record, session, edits, note, graph, inform)
     })
   }
 
@@ -1650,6 +1884,7 @@ export class RunService {
     }
     try {
       await writeFileAtomic(statePath, doc.toString({ lineWidth: 0 }))
+      this.stateCache.delete(record.id)
     } catch (error) {
       return fail(
         'io_error',
@@ -1869,12 +2104,15 @@ export class RunService {
     const previous = await readFileText(graphPath)
     try {
       await writeFileAtomic(graphPath, writeDocument(next))
+      this.snapshotCache.delete(record.id)
       if (stateText !== null && record.statePath !== undefined) {
         await writeFileAtomic(record.statePath, stateText)
+        this.stateCache.delete(record.id)
       }
     } catch (error) {
       // 不留半截：状态没写进去就把快照换回去。
       if (previous !== null) await writeFileAtomic(graphPath, previous).catch(() => {})
+      this.snapshotCache.delete(record.id)
       return fail('io_error', `保存失败：${error instanceof Error ? error.message : String(error)}`)
     }
     await this.store.update((index) => {
@@ -1930,14 +2168,14 @@ export class RunService {
       graphLines.length === 0
         ? '请先重新读取状态文件，按最新状态调整接下来的执行：用户指定了下一步就先做它，改回 pending 的步骤要重新执行，skipped 的不再执行，顶层是 waiting 就停下来问用户、cancelled 就结束。之后照常维护状态文件（改之前先重新读）。'
         : [
-            `图已经变了：先调用 workflow_lite（action=resume，instance=${record.id}）拿最新的计划，按新计划接着做——`,
+            `图已经变了：先调用 jailbreak_workflow（action=resume，instance=${record.id}）拿最新的计划，按新计划接着做——`,
             '做完的步骤不用重做（除非状态被改回 pending），新加的步骤按计划的顺序补上，删掉的不再做；各步骤的任务描述文件已经换成新的。',
             record.statePath === undefined
               ? ''
               : '用户指定了下一步就先做它，顶层是 waiting 就停下来问用户、cancelled 就结束。之后照常维护状态。',
           ].join('')
     const body = [
-      `[workflow-lite] 用户在画布上修改了${what}${change.where === undefined ? '' : `，已写入 ${change.where}`}`,
+      `[jailbreak-workflow] 用户在画布上修改了${what}${change.where === undefined ? '' : `，已写入 ${change.where}`}`,
       `实例 ${record.id} · 工作流 ${record.workflow}`,
       '',
       ...sections,
@@ -1967,7 +2205,7 @@ export class RunService {
   /** 取走这个会话名下所有没送到的通知（模型调用工具时附在返回值里）。 */
   async takeNotices(session: string | undefined): Promise<string[]> {
     if (session === undefined) return []
-    const peek = await this.store.read()
+    const peek = (await this.store.readSnapshot()).index
     if (
       !peek.instances.some(
         (record) => record.session === session && record.pendingNotice !== undefined,
@@ -2016,6 +2254,7 @@ export class RunService {
     doc.setIn(['updatedAt'], now)
     if (validateRunState(doc.toJS()).state === null) return
     await writeFileAtomic(record.statePath, doc.toString({ lineWidth: 0 }))
+    this.stateCache.delete(record.id)
   }
 }
 
